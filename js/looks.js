@@ -60,6 +60,12 @@ const SIMS = {
     teru:      film({ name: 'Teru, warm', own: true, ct: .32, hi: -.45, sh: .5, key: -.3, chan: .5, sat: .9, tsh: [.009, .018], thi: [.003, .017], hue: { red: [6, .08, -.02], orange: [4, .1, -.02], yellow: [-9, -.08, -.035], green: [-24, -.4, -.05], cyan: [-2, -.36, -.05], blue: [-6, -.38, -.02], purple: [6, -.3, -.02], magenta: [6, -.15, -.01] } }),
     teruday:   film({ name: 'Teru, daylight', own: true, ct: .32, hi: -.35, sh: .5, key: -.12, chan: .45, sat: .92, tsh: [.004, .009], thi: [0, .004], hue: { red: [5, .06, -.02], orange: [2, .04, -.01], yellow: [-8, -.14, -.02], green: [-20, -.38, -.045], cyan: [-8, -.28, -.04], blue: [-8, -.32, -.01], purple: [0, -.25, 0], magenta: [4, -.12, 0] } }),
   },
+  edit: {
+    natural: film({ name: 'Natural' }),
+    bw:      film({ name: 'Black & white', mono: true }),
+    // Matched to the before and after in the reel: dusk pinks to amber, lilac and blue to teal, dark shadows.
+    tealsun: film({ name: 'Teal and amber', own: true, ct: .72, hi: .75, sh: -.3, sat: 1.32, satSh: .95, tsh: [-.038, -.004], thi: [.019, .078], hue: { red: [9, .1, 0], orange: [4, .2, .01], yellow: [-6, .1, 0], green: [6, -.15, -.03], cyan: [6, 0, -.03], blue: [-28, .06, -.12], purple: [-66, .1, -.04], magenta: [40, 0, 0] } }),
+  },
 };
 
 /* ---------- Camera controls ----------
@@ -112,6 +118,12 @@ const CAMERAS = {
     ],
     wb: { max: 9, x: ['Amber', 'A', 'B'], y: ['Green', 'G', 'M'] },
   },
+};
+/* Looks made in an editor rather than a camera. */
+CAMERAS.edit = {
+  name: 'Photo edits', simLabel: 'Base', first: 'natural',
+  controls: [EV, ...CAMERAS.gr4.controls.filter(c => ['con', 'hi', 'sh', 'sat', 'hue', 'filter', 'tone', 'sharp', 'clarity', 'grain', 'gsize'].includes(c.id)), pick('sc', 'Lift shadows', ['Off', 'Low', 'Med', 'High'])],
+  wb: CAMERAS.gr4.wb,
 };
 /* Glass and light, which neither camera menu covers.
    Bloom: only bright things spill, blacks stay black (the GR IV HDF filter).
@@ -207,6 +219,10 @@ const RECIPES = [
     look: { sim: 'teru', wx: 3, temp: 14, ev: -.2 } },
   { id: 'teruday', cam: 'g7x', name: 'Teru Daylight', by: 'oterucoffeee', src: th, note: matched,
     look: { sim: 'teruday' } },
+
+  { id: 'tealsun', cam: 'edit', name: 'Teal Sunset', by: 'austinjrupp', src: 'https://www.instagram.com/reel/DePWacLsVrh/',
+    note: 'Based on the before and after in the reel. The author also brightens the sky and the subject by hand, which one look can’t do.',
+    look: { sim: 'tealsun', ev: -.7, wy: 4, temp: -6 } },
 ];
 
 /* ---------- Edits ---------- */

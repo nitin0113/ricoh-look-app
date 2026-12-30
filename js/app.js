@@ -206,7 +206,7 @@ function applyRecipe(r) {
   commit(); buildPanel(); draw(); buildStrength();
 }
 function buildLooks() {
-  const tabsFor = [['gr4', 'GR IV'], ['x100v', 'X100V'], ['g7x', 'G7 X'], ['saved', 'Saved']];
+  const tabsFor = [['gr4', 'GR IV'], ['x100v', 'X100V'], ['g7x', 'G7 X'], ['edit', 'Edits'], ['saved', 'Saved']];
   $('#cams').replaceChildren(...tabsFor.map(([id, label]) => {
     const b = el('button', { type: 'button', textContent: label, onclick: () => { cam = id; buildLooks(); thumbs(); } });
     pressed(b, cam === id); return b;
