@@ -48,6 +48,18 @@ const SIMS = {
     cross:    film({ name: 'Cross Processing', ct: .36, hi: .2, sh: .2, chan: .95, sat: 1.12, tsh: [-.016, -.030], thi: [-.018, .040], hue: { red: [-8, .1, 0], green: [6, .1, 0], blue: [-16, 0, 0] } }),
     hdr:      film({ name: 'HDR Tone', ct: -.1, hi: -.6, sh: -.9, sat: 1.14, clar: 6 }),
   },
+  g7x: {
+    standard:  film({ name: 'Standard', ct: .12, sh: .1, sat: 1.06, hue: { red: [2, .04, 0], orange: [-2, 0, .01] } }),
+    portrait:  film({ name: 'Portrait', ct: .06, sh: -.05, sat: 1.02, hue: { red: [-3, -.02, .01], orange: [-4, -.06, .02] } }),
+    landscape: film({ name: 'Landscape', ct: .16, sh: .15, sat: 1.1, hue: { green: [4, .14, -.02], cyan: [3, .1, -.02], blue: [3, .14, -.03] } }),
+    neutral:   film({ name: 'Neutral', ct: -.1, hi: -.2, sh: -.15, sat: .86 }),
+    faithful:  film({ name: 'Faithful', ct: -.02, sat: .94 }),
+    mono:      film({ name: 'Monochrome', mono: true, ct: .1 }),
+    // Measured from the photos in the reference post: blacks reach zero and lean brown, highlights
+    // go cream, greens turn olive, blues stay soft. Not Canon styles, so not listed on their own.
+    teru:      film({ name: 'Teru, warm', own: true, ct: .32, hi: -.45, sh: .5, key: -.3, chan: .5, sat: .9, tsh: [.009, .018], thi: [.003, .017], hue: { red: [6, .08, -.02], orange: [4, .1, -.02], yellow: [-9, -.08, -.035], green: [-24, -.4, -.05], cyan: [-2, -.36, -.05], blue: [-6, -.38, -.02], purple: [6, -.3, -.02], magenta: [6, -.15, -.01] } }),
+    teruday:   film({ name: 'Teru, daylight', own: true, ct: .32, hi: -.35, sh: .5, key: -.12, chan: .45, sat: .92, tsh: [.004, .009], thi: [0, .004], hue: { red: [5, .06, -.02], orange: [2, .04, -.01], yellow: [-8, -.14, -.02], green: [-20, -.38, -.045], cyan: [-8, -.28, -.04], blue: [-8, -.32, -.01], purple: [0, -.25, 0], magenta: [4, -.12, 0] } }),
+  },
 };
 
 /* ---------- Camera controls ----------
@@ -88,6 +100,18 @@ const CAMERAS = {
     ],
     wb: { max: 14, x: ['Amber', 'A', 'B'], y: ['Green', 'G', 'M'] },
   },
+  g7x: {
+    name: 'Canon G7 X Mark II', simLabel: 'Picture style', first: 'standard',
+    controls: [
+      EV,
+      range('con', 'Contrast', -4, 4), range('sat', 'Saturation', -4, 4, { color: 1 }), range('hue', 'Color tone', -4, 4, { color: 1 }),
+      pick('filter', 'Filter effect', ['None', 'Ye', 'R', 'G'], { mono: 1 }),
+      pick('tone', 'Toning', ['Off', 'Sepia', 'Red', 'Purple', 'Blue', 'Green'], { mono: 1 }),
+      range('sharp', 'Sharpness', -4, 4), pick('sc', 'Auto lighting', ['Off', 'Low', 'Std', 'High']),
+      pick('grain', 'Grain', ['Off', '1', '2', '3']),
+    ],
+    wb: { max: 9, x: ['Amber', 'A', 'B'], y: ['Green', 'G', 'M'] },
+  },
 };
 /* Glass and light, which neither camera menu covers.
    Bloom: only bright things spill, blacks stay black (the GR IV HDF filter).
@@ -103,6 +127,8 @@ const EXTRAS = [TEMP, ...LIGHT];
    Settings are as published at `src`. wb is the white balance the recipe asks for in camera;
    a finished photo is already balanced, so `temp` stands in for the preset's leftover warmth. */
 const fxw = 'https://fujixweekly.com/', rr = 'https://ricohrecipes.com/', ig = 'https://www.instagram.com/p/';
+const th = 'https://www.threads.com/@oterucoffeee/post/Dhir9DTmUIj';
+const matched = 'The author hasn’t published any settings. This look was matched to the photos in the post by eye and by measuring them.';
 const RECIPES = [
   { id: 'rai', cam: 'gr4', name: 'Räi Ricoh', by: 'rai.ricoh', src: ig + 'Dge6OXlGIcd/', wb: 'Auto',
     look: { sim: 'positive', sat: 3, hue: 2, key: 1, con: 2, hi: 0, sh: 2, wx: 2, wy: 2, ev: .3 } },
@@ -159,6 +185,11 @@ const RECIPES = [
     look: { sim: 'eterna', dr: 2, grain: 2, gsize: 1, cce: 2, ccfx: 2, wx: -6, wy: -4, sh: 2, color: 4, sharp: -3, clarity: -5, temp: -18, halo: 6, bloom: 2 } },
   { id: 'trix', cam: 'x100v', name: 'Tri-X 400', by: 'Fuji X Weekly', src: fxw + '2020/06/18/fujifilm-x100v-film-simulation-recipe-kodak-tri-x-400/', wb: 'Daylight',
     look: { sim: 'acros', filter: 1, dr: 1, grain: 2, gsize: 1, cce: 2, wx: 9, wy: -9, sh: 3, sharp: 1, clarity: 4, ev: 1 / 3 } },
+
+  { id: 'teru', cam: 'g7x', name: 'Teru Warm', by: 'oterucoffeee', src: th, note: matched,
+    look: { sim: 'teru', wx: 3, temp: 14, ev: -.2 } },
+  { id: 'teruday', cam: 'g7x', name: 'Teru Daylight', by: 'oterucoffeee', src: th, note: matched,
+    look: { sim: 'teruday' } },
 ];
 
 /* ---------- Edits ---------- */
@@ -181,7 +212,7 @@ function resolve(edit) {
     ct: f.ct, hi: f.hi, sh: f.sh, key: f.key, black: f.black, white: f.white, chan: f.chan,
     sat: f.sat, satSh: f.satSh, satHi: f.satHi, tsh: [...f.tsh], thi: [...f.thi], mono: f.mono ? 1 : 0,
     filter: FILTERS[L.filter || 0], rot: 0, cce: 0, ccfx: 0, ev: L.ev,
-    clar: f.clar + L.clarity, sharp: L.sharp, vig: L.vig * .06, halo: L.halo / 10, glow: L.glow / 10, bloom: L.bloom / 10, spread: L.spread / 10,
+    clar: f.clar + (L.clarity || 0), sharp: L.sharp, vig: L.vig * .06, halo: L.halo / 10, glow: L.glow / 10, bloom: L.bloom / 10, spread: L.spread / 10,
     hue: new Float32Array(24), strength: edit.strength / 100, grain: 0, cells: 2600,
   };
   HUES.forEach((h, i) => p.hue.set(f.hue[h] || [0, 0, 0], i * 3));
@@ -193,11 +224,11 @@ function resolve(edit) {
     r = L.wx * .018; b = L.wy * .022;
     p.grain = [0, .045, .085][L.grain]; p.cells = [2600, 1700][L.gsize];
   } else {
-    p.sat *= 1 + L.sat * .055; p.rot = L.hue * 1.6; p.key += L.key * .08; p.ct += L.con * .055;
-    p.hi += L.hi * .18; p.sh += L.sh * .18 - L.sc * .16; p.vig += L.shade * .05;
+    p.sat *= 1 + L.sat * .055; p.rot = L.hue * 1.6; p.key += (L.key || 0) * .08; p.ct += L.con * .055;
+    p.hi += (L.hi || 0) * .18; p.sh += (L.sh || 0) * .18 - L.sc * .16; p.vig += (L.shade || 0) * .05;   // the G7 X has no such dials
     if (f.mono) { const t = TONES[L.tone]; p.tsh[0] += t[0]; p.tsh[1] += t[1]; p.thi[0] += t[0] * .5; p.thi[1] += t[1] * .5; }
     r = L.wx * .009; b = L.wx * -.013; g = L.wy * .0075;
-    p.grain = [0, .04, .07, .11][L.grain]; p.cells = [2600, 1900, 1350][L.gsize];
+    p.grain = [0, .04, .07, .11][L.grain]; p.cells = [2600, 1900, 1350][L.gsize || 0];
   }
   if (f.grain && !L.grain) { p.grain = f.grain * .1; }
   r += L.temp * .0026; b -= L.temp * .0036;

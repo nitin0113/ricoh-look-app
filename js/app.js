@@ -99,7 +99,7 @@ async function add(files) {
   const base = cur ? cur.edit : newEdit(RECIPES[0]);
   const fresh = files.map(file => {
     const edit = { ...copy(base), crop: { ...FULL } };
-    return { id: nextId++, name: file.name, file, edit, saved: JSON.stringify(edit), past: [], future: [], thumb: el('canvas', { width: 144, height: 108 }) };
+    return { id: nextId++, name: file.name, file, edit, saved: JSON.stringify(edit), past: [], future: [], thumb: el('canvas', { width: 228, height: 171 }) };
   });
   const sample = photos.findIndex(p => p.sample); if (sample >= 0) photos.splice(sample, 1);
   photos.push(...fresh);
@@ -107,23 +107,25 @@ async function add(files) {
   for (const p of fresh) if (photos.includes(p)) smallThumb(p);
 }
 async function smallThumb(p) {
-  try { const b = await createImageBitmap(p.file, { resizeWidth: 200 }); if (!p.graded) cover(p.thumb, b, b.width, b.height); b.close(); } catch { /* shown when opened */ }
+  try { const b = await createImageBitmap(p.file, { resizeWidth: 320, resizeQuality: 'high' }); if (!p.graded) cover(p.thumb, b, b.width, b.height); b.close(); } catch { /* shown when opened */ }
 }
 function cover(canvas, src, w, h) {
   const k = Math.max(canvas.width / w, canvas.height / h);
   canvas.getContext('2d').drawImage(src, (canvas.width - w * k) / 2, (canvas.height - h * k) / 2, w * k, h * k);
 }
-const scratch = el('canvas');
-function renderSmall(edit, long, into) {
-  const [w, h] = engine.outSize(edit.crop), k = long / Math.max(w, h), size = [Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))];
-  const px = engine.read(edit, size);
-  if (scratch.width !== size[0] || scratch.height !== size[1]) { scratch.width = size[0]; scratch.height = size[1]; }
+/* Previews are graded larger than shown, then shrunk. The other way round, shrinking first averages
+   away the contrast and deep colour that the look works on, and the preview comes out pale. */
+const scratch = el('canvas'), OVER = 2;
+function preview(edit, into) {
+  const [w, h] = engine.outSize(edit.crop), W = into.width * OVER, H = into.height * OVER, k = Math.max(W / w, H / h);
+  const size = [Math.max(W, Math.round(w * k)), Math.max(H, Math.round(h * k))];
+  const px = engine.read(edit, size, Math.floor((size[0] - W) / 2), Math.floor((size[1] - H) / 2), W, H);
+  if (scratch.width !== W || scratch.height !== H) { scratch.width = W; scratch.height = H; }
   scratch.getContext('2d').putImageData(px, 0, 0);
-  if (into) cover(into, scratch, size[0], size[1]);
-  return px;
+  const g = into.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(scratch, 0, 0, into.width, into.height);
 }
 let photoTimer;
-function photoThumb() { clearTimeout(photoTimer); photoTimer = setTimeout(() => { if (cur && engine.img) { renderSmall(cur.edit, 200, cur.thumb); cur.graded = true; } }, 200); }
+function photoThumb() { clearTimeout(photoTimer); photoTimer = setTimeout(() => { if (cur && engine.img) { preview(cur.edit, cur.thumb); cur.graded = true; } }, 200); }
 function buildStrip() {
   const s = $('#strip'); s.hidden = photos.length < 2;
   s.replaceChildren(...photos.map(p => {
@@ -184,7 +186,8 @@ function paint() {
 }
 function histogram() {
   const c = $('#hist'); if (!c || !cur || !engine.img) return;
-  const d = renderSmall(cur.edit, 220).data, bins = [0, 1, 2].map(() => new Float32Array(64));
+  const [ow, oh] = engine.outSize(cur.edit.crop), k = 220 / Math.max(ow, oh);
+  const d = engine.read(cur.edit, [Math.max(1, Math.round(ow * k)), Math.max(1, Math.round(oh * k))]).data, bins = [0, 1, 2].map(() => new Float32Array(64));
   for (let i = 0; i < d.length; i += 4) for (let k = 0; k < 3; k++) bins[k][d[i + k] >> 2]++;
   const g = c.getContext('2d'), w = c.width, h = c.height, top = Math.max(...bins.map(b => [...b].sort((a, z) => z - a)[2])) || 1;
   g.globalCompositeOperation = 'source-over'; g.clearRect(0, 0, w, h); g.globalCompositeOperation = 'lighter';
@@ -197,13 +200,13 @@ function histogram() {
 
 /* ---------- Looks list ---------- */
 let cards = [], thumbRun = 0;
-const simRecipes = c => Object.entries(SIMS[c]).map(([id, s]) => ({ id: 'sim:' + id, cam: c, name: s.name, look: { sim: id } }));
+const simRecipes = c => Object.entries(SIMS[c]).filter(([, s]) => !s.own).map(([id, s]) => ({ id: 'sim:' + id, cam: c, name: s.name, look: { sim: id } }));
 function applyRecipe(r) {
   const e = cur.edit; e.cam = r.cam; e.recipe = r.id; e.look = fullLook(r.cam, copy(r.look)); e.strength = 100;
   commit(); buildPanel(); draw(); buildStrength();
 }
 function buildLooks() {
-  const tabsFor = [['gr4', 'GR IV'], ['x100v', 'X100V'], ['saved', 'Saved']];
+  const tabsFor = [['gr4', 'GR IV'], ['x100v', 'X100V'], ['g7x', 'G7 X'], ['saved', 'Saved']];
   $('#cams').replaceChildren(...tabsFor.map(([id, label]) => {
     const b = el('button', { type: 'button', textContent: label, onclick: () => { cam = id; buildLooks(); thumbs(); } });
     pressed(b, cam === id); return b;
@@ -222,10 +225,11 @@ function buildLooks() {
 const isSelected = (r, e) => r.id === e.recipe;
 function markCards() { if (cur) for (const { r, b } of cards) pressed(b, isSelected(r, cur.edit)); }
 function thumbs() {
-  const run = ++thumbRun, todo = [...cards], crop = cur.edit.crop;
+  const run = ++thumbRun, todo = [...cards], crop = cur.edit.crop, dpr = Math.min(3, devicePixelRatio || 1);
+  const [w, h] = (narrow.matches ? [76, 76] : [160, 120]).map(v => Math.round(v * dpr));   // card shapes in style.css
   const next = () => {
     if (run !== thumbRun || !engine.img) return;
-    for (let i = 0; i < 4 && todo.length; i++) { const { r, c } = todo.shift(); renderSmall({ cam: r.cam, look: fullLook(r.cam, r.look), strength: 100, crop }, 200, c); }
+    for (let i = 0; i < 4 && todo.length; i++) { const { r, c } = todo.shift(); if (c.width !== w || c.height !== h) { c.width = w; c.height = h; } preview({ cam: r.cam, look: fullLook(r.cam, r.look), strength: 100, crop }, c); }
     if (todo.length) requestAnimationFrame(next);
   };
   requestAnimationFrame(next);
@@ -385,7 +389,7 @@ function buildPanel() {
 const DOTS = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h.01M12 12h.01M18 12h.01" stroke-width="2.8"/></svg>';
 function about(hist) {
   const e = cur.edit, r = recipeOf(e), sim = simOf(e), changed = r && JSON.stringify(e.look) !== JSON.stringify(fullLook(r.cam, r.look));
-  const words = () => [r && r.src && el('p', {}, 'Recipe by ', el('a', { href: r.src, target: '_blank', rel: 'noopener', textContent: r.by }), `. In camera, white balance ${r.wb}.`), r && r.note && el('p', { textContent: r.note })].filter(Boolean);
+  const words = () => [r && r.src && el('p', {}, r.wb ? 'Recipe by ' : 'Matched to photos by ', el('a', { href: r.src, target: '_blank', rel: 'noopener', textContent: r.by }), r.wb ? `. In camera, white balance ${r.wb}.` : '.'), r && r.note && el('p', { textContent: r.note })].filter(Boolean);
   const more = el('button', { type: 'button', id: 'more', className: 'icon', 'aria-label': 'Recipe actions', onclick: () => openMenu(more, hist ? words() : [], [
     changed && ['Reset to recipe', () => applyRecipe(r)],
     ['Save as recipe…', saveRecipe], ['Copy settings', copySettings],
@@ -707,7 +711,7 @@ function wire() {
   canvas.addEventListener('webglcontextlost', ev => { ev.preventDefault(); toast('The graphics chip reset. Restoring…', 0); });
   canvas.addEventListener('webglcontextrestored', () => { engine = new Engine(canvas); if (cur) show(cur).then(() => toast('Restored.')); });
   new ResizeObserver(layout).observe(stage);
-  narrow.addEventListener('change', () => setTab(tab === 'looks' || tab === 'adjust' ? (narrow.matches ? 'looks' : 'adjust') : tab));
+  narrow.addEventListener('change', () => { setTab(tab === 'looks' || tab === 'adjust' ? (narrow.matches ? 'looks' : 'adjust') : tab); if (cur) thumbs(); });
 }
 /* Store the app on the device and keep it current. Skipped where it can't work: opened as a file, or inside claude.ai. */
 async function offline() {
@@ -733,7 +737,7 @@ async function start() {
   window.claude?.use?.('downloads').then(d => { downloads = d; });
   const bin = atob(SAMPLE.split(',')[1]), file = new File([Uint8Array.from(bin, c => c.charCodeAt(0))], 'sample.jpg', { type: 'image/jpeg' });
   const edit = newEdit(RECIPES[0]);
-  const p = { id: 0, name: file.name, sample: true, file, edit, saved: JSON.stringify(edit), past: [], future: [], thumb: el('canvas', { width: 144, height: 108 }) };
+  const p = { id: 0, name: file.name, sample: true, file, edit, saved: JSON.stringify(edit), past: [], future: [], thumb: el('canvas', { width: 228, height: 171 }) };
   photos.push(p); await show(p);
   document.documentElement.dataset.ready = '1';
 }
