@@ -163,6 +163,19 @@ const RECIPES = [
     look: { sim: 'chrome', dr: 1, hi: -1, sh: 0, color: 4, cce: 2, ccfx: 2, wx: 1, wy: -2 } },
   { id: 'ncfuji', cam: 'x100v', name: 'Cinematic Neg.', by: 'hmfarisan', src: ig + 'DWRCEARGCVl/', wb: '6600K',
     look: { sim: 'neg', dr: 1, hi: -2, sh: -.5, color: -1, sharp: 1, cce: 1, ccfx: 1, grain: 1, wx: 2, wy: -3, temp: 18 } },
+  // One post shows one photo before and after each of these five. ev, temp and fit (added to the film's
+  // own numbers) were tuned against those pairs; the rest is as published.
+  { id: 'lastsummer', cam: 'x100v', name: 'Last Summer Roll', by: 'emadeluca89', src: ig + 'DgsjGq1CCTC/', wb: 'Auto',
+    look: { sim: 'neg', dr: 1, grain: 1, cce: 2, ccfx: 1, wx: 3, wy: -5, hi: -2, sh: .5, color: 4, ev: -.2, temp: 16, fit: { sim: 'neg', ct: .14, hi: .28, sh: .05, white: .01, thi: [.009, -.002], hue: { orange: [-1.2, 0, 0], blue: [1.2, 0, 0] } } } },
+  { id: 'softember', cam: 'x100v', name: 'Soft Ember', by: 'dannys.frames', src: ig + 'DgsjGq1CCTC/', wb: '6500K',
+    look: { sim: 'neg', dr: 2, grain: 1, gsize: 1, cce: 1, ccfx: 1, wx: 2, wy: -3, hi: -2, sh: -1, color: 4, sharp: -1, clarity: -3, ev: -.7, temp: 68, fit: { sim: 'neg', ct: .35, hi: .3, sh: .14, white: -.015, sat: .02, tsh: [.002, 0], thi: [.012, .002], hue: { orange: [-2.2, .03, 0], cyan: [0, -.05, 0], blue: [0, -.04, 0] } } } },
+  { id: 'summerchrome', cam: 'x100v', name: 'Summer Chrome', by: 'osanbilgi', src: ig + 'DgsjGq1CCTC/', wb: 'Auto',
+    look: { sim: 'chrome', dr: 2, grain: 2, gsize: 1, cce: 2, wx: 5, wy: -6, hi: -2, sh: -2, color: 4, clarity: -4, ev: -.5, temp: -36, fit: { sim: 'chrome', ct: .08, sh: .14, white: -.01, sat: .13, clar: 2, tsh: [.002, .001], hue: { orange: [-2.4, .03, 0], yellow: [-1.9, .06, 0], blue: [-6, .02, 0] } } } },
+  { id: 'cubanneg', cam: 'x100v', name: 'Classic Cuban Neg.', by: 'osanbilgi', src: ig + 'DgsjGq1CCTC/', wb: 'Auto',
+    look: { sim: 'neg', dr: 2, grain: 2, gsize: 1, cce: 2, ccfx: 2, wx: 4, wy: -5, hi: -2, sh: 1, color: 4, ev: -.4, temp: 10, fit: { sim: 'neg', ct: .34, hi: .27, sh: .11, thi: [.009, -.001], hue: { orange: [-2.3, 0, 0], blue: [2, 0, 0] } } } },
+  { id: 'gold200ii', cam: 'x100v', name: 'Kodak Gold 200 II', by: 'rawgrainpixel', src: ig + 'DgsjGq1CCTC/', wb: 'Daylight',
+    note: 'In camera, the author adds +2/3 to +1 of exposure. A finished photo is already exposed, so here it follows the result in the post.',
+    look: { sim: 'chrome', dr: 2, grain: 2, cce: 1, wx: 4, wy: -5, hi: -1.5, sh: .5, color: 3, sharp: -2, clarity: -2, ev: -.6, temp: 14, fit: { sim: 'chrome', ct: .34, hi: -.15, sh: .35, sat: .08, clar: .6, tsh: [.002, -.001], thi: [-.003, -.004], hue: { orange: [-2.4, .05, 0], yellow: [-.8, .04, 0], blue: [.6, .03, 0] } } } },
   { id: 'k64', cam: 'x100v', name: 'Kodachrome 64', by: 'Fuji X Weekly', src: fxw + '2020/05/27/my-fujifilm-x100v-kodachrome-64-film-simulation-recipe/', wb: 'Daylight',
     look: { sim: 'chrome', dr: 1, grain: 1, cce: 2, ccfx: 1, wx: 2, wy: -5, color: 2, sharp: 1, clarity: 3, ev: 1 / 3 } },
   { id: 'portra400', cam: 'x100v', name: 'Portra 400', by: 'Fuji X Weekly', src: fxw + '2020/06/10/fujifilm-x100v-film-simulation-kodak-portra-400/', wb: 'Daylight',
@@ -215,7 +228,10 @@ function resolve(edit) {
     clar: f.clar + (L.clarity || 0), sharp: L.sharp, vig: L.vig * .06, halo: L.halo / 10, glow: L.glow / 10, bloom: L.bloom / 10, spread: L.spread / 10,
     hue: new Float32Array(24), strength: edit.strength / 100, grain: 0, cells: 2600,
   };
-  HUES.forEach((h, i) => p.hue.set(f.hue[h] || [0, 0, 0], i * 3));
+  // A recipe can carry small corrections for the film it was tuned on; they go if you change film.
+  const { sim, hue = {}, ...fit } = L.fit && L.fit.sim === L.sim ? L.fit : {};
+  for (const k in fit) p[k] = Array.isArray(p[k]) ? p[k].map((v, i) => v + fit[k][i]) : p[k] + fit[k];
+  HUES.forEach((h, i) => p.hue.set((f.hue[h] || [0, 0, 0]).map((v, j) => v + (hue[h] || [0, 0, 0])[j]), i * 3));
   let r = 0, g = 0, b = 0;                                    // white balance gains, log scale
   if (fuji) {
     p.hi += L.hi * .2 - L.dr * .3; p.sh += L.sh * .2 - L.dr * .06;
