@@ -1,0 +1,211 @@
+/* Colour data: film responses, camera controls and recipes, and the function that
+   turns an edit into numbers for the shader. No DOM and no WebGL in this file. */
+(() => {
+'use strict';
+
+/* ---------- Film responses ----------
+   ct      contrast (exponent, log2)         hi / sh  highlight / shadow curve (+ is harder)
+   key     brightness                        black / white  output levels
+   chan    0 = tone moves luma only, 1 = per channel, like dye layers (shifts colour too)
+   sat     overall chroma                    satSh / satHi  chroma kept in shadows / highlights
+   tsh/thi shadow and highlight tint, OKLab [a, b]: +a red, -a green, +b yellow, -b blue
+   hue     per colour [hue shift in degrees, chroma change, lightness change]            */
+const HUES = ['red', 'orange', 'yellow', 'green', 'cyan', 'blue', 'purple', 'magenta'];
+const film = o => ({
+  ct: 0, hi: 0, sh: 0, key: 0, black: 0, white: 1, chan: .5, sat: 1, satSh: 1, satHi: 1,
+  tsh: [0, 0], thi: [0, 0], hue: {}, mono: false, clar: 0, ...o,
+});
+
+const SIMS = {
+  x100v: {
+    provia:   film({ name: 'Provia', ct: .08, sat: 1.04, hue: { blue: [2, .04, -.01] } }),
+    velvia:   film({ name: 'Velvia', ct: .24, sh: .25, chan: .7, sat: 1.28, hue: { red: [-3, .08, -.02], green: [3, .1, -.03], cyan: [6, .05, -.03], blue: [6, .1, -.05], magenta: [0, .1, 0] } }),
+    astia:    film({ name: 'Astia', ct: .04, sh: -.2, hi: .1, sat: 1.08, hue: { red: [-4, .02, .01], orange: [-4, -.05, .015], green: [2, .08, 0], blue: [3, .08, 0] } }),
+    chrome:   film({ name: 'Classic Chrome', ct: .13, hi: -.3, sh: .3, chan: .4, sat: .82, satHi: .85, thi: [0, .004], tsh: [-.002, -.004], hue: { red: [4, -.06, -.02], orange: [3, -.08, -.005], yellow: [-6, -.14, -.02], green: [-9, -.22, -.03], cyan: [-6, -.1, -.03], blue: [-9, -.08, -.045], magenta: [6, -.25, 0] } }),
+    neghi:    film({ name: 'PRO Neg. Hi', ct: .12, hi: -.1, sh: .1, chan: .35, sat: .92, hue: { orange: [-2, -.05, .015], blue: [0, -.05, 0] } }),
+    negstd:   film({ name: 'PRO Neg. Std', ct: -.08, hi: -.25, sh: -.1, chan: .3, sat: .86, hue: { orange: [-2, -.05, .015], green: [-3, -.08, 0], blue: [0, -.06, .01] } }),
+    neg:      film({ name: 'Classic Neg.', ct: .24, hi: -.15, sh: .2, chan: .6, sat: .9, satSh: .8, tsh: [-.010, -.004], thi: [.003, .008], hue: { red: [4, .12, -.03], orange: [-3, -.02, -.01], yellow: [-8, -.12, -.01], green: [14, -.26, -.045], cyan: [-6, -.12, -.03], blue: [-14, -.16, -.03], purple: [-6, -.15, 0], magenta: [8, -.1, 0] } }),
+    eterna:   film({ name: 'ETERNA', ct: -.16, hi: -.5, sh: -.25, black: .025, white: .975, chan: .2, sat: .7, tsh: [-.004, -.004], hue: { red: [2, -.05, 0], green: [-4, -.1, 0], cyan: [-3, .05, 0], blue: [-6, -.02, -.01] } }),
+    acros:    film({ name: 'ACROS', mono: true, ct: .16, hi: .05, sh: .1 }),
+    mono:     film({ name: 'Monochrome', mono: true, ct: .06 }),
+    sepia:    film({ name: 'Sepia', mono: true, ct: .04, tsh: [.014, .040], thi: [.006, .024] }),
+  },
+  gr4: {
+    standard: film({ name: 'Standard', ct: .08, hi: -.25, white: .99, sat: .98, sh: .1 }),
+    vivid:    film({ name: 'Vivid', ct: .18, sh: .15, sat: 1.22, hue: { green: [3, .06, -.01], blue: [3, .08, -.03] } }),
+    monotone: film({ name: 'Monotone', mono: true, ct: .1 }),
+    softmono: film({ name: 'Soft Monotone', mono: true, ct: -.14, hi: -.35, sh: -.3, black: .02 }),
+    hardmono: film({ name: 'Hard Monotone', mono: true, ct: .4, hi: .2, sh: .45 }),
+    hicon:    film({ name: 'Hi-Contrast B&W', mono: true, ct: .72, hi: .5, sh: .7, clar: 2, grain: .5 }),
+    negative: film({ name: 'Negative Film', ct: -.02, hi: -.25, sh: -.15, black: .03, white: .985, chan: .4, sat: .84, satHi: .9, tsh: [-.006, .004], thi: [.004, .012], hue: { red: [6, -.02, 0], orange: [2, -.04, .01], yellow: [-4, -.05, 0], green: [6, -.2, .005], cyan: [-8, -.12, 0], blue: [-12, -.2, .01], magenta: [6, -.12, 0] } }),
+    // Tuned against the reference post: blacks reach zero, warm shadows, cream highlights,
+    // greens pulled toward yellow and dulled, reds left vivid.
+    positive: film({ name: 'Positive Film', ct: .15, hi: -.55, sh: .4, white: .985, chan: .5, sat: .9, satHi: .9, tsh: [.004, .009], thi: [.002, .010], hue: { red: [3, .1, -.015], orange: [-1, .02, -.01], yellow: [-7, -.14, -.02], green: [-13, -.3, -.045], cyan: [8, -.34, -.07], blue: [-6, -.2, -.05], purple: [3, -.02, -.03], magenta: [0, -.05, -.01] } }),
+    cinyel:   film({ name: 'Cinema (Yellow)', ct: .02, hi: -.4, sh: -.05, black: .02, white: .97, chan: .4, sat: .78, tsh: [-.002, .010], thi: [.002, .034], hue: { red: [6, -.02, -.01], green: [-14, -.2, -.02], cyan: [-14, -.25, 0], blue: [-10, -.32, -.01] } }),
+    cingrn:   film({ name: 'Cinema (Green)', ct: .06, hi: -.4, sh: .05, black: .02, white: .965, chan: .4, sat: .74, tsh: [-.020, .002], thi: [-.012, .012], hue: { red: [6, -.05, -.01], orange: [2, -.06, 0], green: [6, -.1, -.02], cyan: [-6, -.05, 0], blue: [-20, -.2, -.02] } }),
+    bleach:   film({ name: 'Bleach Bypass', ct: .42, hi: .1, sh: .3, chan: .25, sat: .42, tsh: [-.003, -.005] }),
+    retro:    film({ name: 'Retro', ct: -.12, hi: -.4, sh: -.35, black: .075, white: .95, chan: .4, sat: .72, tsh: [.004, -.012], thi: [.006, .028], hue: { green: [-8, -.15, 0], blue: [-14, -.25, .01] } }),
+    cross:    film({ name: 'Cross Processing', ct: .36, hi: .2, sh: .2, chan: .95, sat: 1.12, tsh: [-.016, -.030], thi: [-.018, .040], hue: { red: [-8, .1, 0], green: [6, .1, 0], blue: [-16, 0, 0] } }),
+    hdr:      film({ name: 'HDR Tone', ct: -.1, hi: -.6, sh: -.9, sat: 1.14, clar: 6 }),
+  },
+};
+
+/* ---------- Camera controls ----------
+   Names, order and ranges follow each camera's own menu. */
+const range = (id, label, min, max, o = {}) => ({ id, label, type: 'range', min, max, step: 1, def: 0, ...o });
+const pick = (id, label, opts, o = {}) => ({ id, label, type: 'pick', opts, def: 0, ...o });
+const EV = range('ev', 'Exposure', -3, 3, { step: .1, fmt: 'ev' });
+
+const CAMERAS = {
+  x100v: {
+    name: 'Fujifilm X100V', simLabel: 'Film simulation', first: 'provia',
+    controls: [
+      EV,
+      pick('dr', 'Dynamic range', ['100', '200', '400']),
+      range('hi', 'Highlight', -2, 4, { step: .5 }), range('sh', 'Shadow', -2, 4, { step: .5 }),
+      range('color', 'Color', -4, 4, { color: 1 }),
+      pick('cce', 'Color Chrome', ['Off', 'Weak', 'Strong'], { color: 1 }),
+      pick('ccfx', 'Chrome FX Blue', ['Off', 'Weak', 'Strong'], { color: 1 }),
+      pick('filter', 'Filter', ['None', 'Ye', 'R', 'G'], { mono: 1 }),
+      range('wc', 'Warm / cool', -18, 18, { mono: 1 }), range('mg', 'Magenta / green', -18, 18, { mono: 1 }),
+      range('sharp', 'Sharpness', -4, 4), range('clarity', 'Clarity', -5, 5),
+      pick('grain', 'Grain', ['Off', 'Weak', 'Strong']), pick('gsize', 'Grain size', ['Small', 'Large']),
+    ],
+    wb: { max: 9, x: ['Red', 'R', 'R'], y: ['Blue', 'B', 'B'] },
+  },
+  gr4: {
+    name: 'Ricoh GR IV', simLabel: 'Image control', first: 'positive',
+    controls: [
+      EV,
+      range('sat', 'Saturation', -4, 4, { color: 1 }), range('hue', 'Hue', -4, 4, { color: 1 }),
+      range('key', 'High/low key', -4, 4), range('con', 'Contrast', -4, 4),
+      range('hi', 'Contrast (highlight)', -4, 4), range('sh', 'Contrast (shadow)', -4, 4),
+      pick('filter', 'Filter effect', ['None', 'Ye', 'R', 'G'], { mono: 1 }),
+      pick('tone', 'Toning', ['Off', 'Sepia', 'Red', 'Purple', 'Blue', 'Green'], { mono: 1 }),
+      range('sharp', 'Sharpness', -4, 4), range('shade', 'Shading', -4, 4), range('clarity', 'Clarity', -4, 4),
+      pick('grain', 'Grain', ['Off', '1', '2', '3']), pick('gsize', 'Grain size', ['1', '2', '3']),
+      pick('sc', 'Shadow correction', ['Off', 'Low', 'Med', 'High']),
+    ],
+    wb: { max: 14, x: ['Amber', 'A', 'B'], y: ['Green', 'G', 'M'] },
+  },
+};
+/* Glass and light, which neither camera menu covers.
+   Bloom: only bright things spill, blacks stay black (the GR IV HDF filter).
+   Soft glow: the whole frame scatters a little, like a mist filter. */
+const LIGHT = [
+  range('bloom', 'Bloom', 0, 10), range('glow', 'Soft glow', 0, 10), range('spread', 'Glow spread', 0, 10, { def: 5 }),
+  range('halo', 'Halation', 0, 10), range('vig', 'Vignette', 0, 10),
+];
+const TEMP = range('temp', 'Temperature', -100, 100);
+const EXTRAS = [TEMP, ...LIGHT];
+
+/* ---------- Recipes ----------
+   Settings are as published at `src`. wb is the white balance the recipe asks for in camera;
+   a finished photo is already balanced, so `temp` stands in for the preset's leftover warmth. */
+const fxw = 'https://fujixweekly.com/', rr = 'https://ricohrecipes.com/', ig = 'https://www.instagram.com/p/';
+const RECIPES = [
+  { id: 'rai', cam: 'gr4', name: 'Räi Ricoh', by: 'rai.ricoh', src: ig + 'Dge6OXlGIcd/', wb: 'Auto',
+    look: { sim: 'positive', sat: 3, hue: 2, key: 1, con: 2, hi: 0, sh: 2, wx: 2, wy: 2, ev: .3 } },
+  { id: 'raihdf', cam: 'gr4', name: 'Räi Home HDF', by: 'rai.ricoh', src: ig + 'Dg0Em6EmKrr/', wb: 'Auto',
+    note: 'Shot on the GR IV HDF, whose built-in filter blooms highlights. Bloom and soft glow here stand in for that filter.',
+    look: { sim: 'positive', sat: 2, hue: 1, key: 1, con: 2, hi: 1, sh: 0, wx: -2, wy: 3, ev: .2, bloom: 4, glow: 1, spread: 3 } },
+  { id: 'raitrip', cam: 'gr4', name: 'Räi Trip', by: 'rai.ricoh', src: ig + 'Dg7Iwj0GAuL/', wb: 'Auto',
+    look: { sim: 'positive', sat: 1, hue: 0, key: -1, con: 3, hi: -1, sh: -2, wx: -2, wy: 2, ev: .2 } },
+  { id: 'raimuse', cam: 'gr4', name: 'Räi Muse', by: 'rai.ricoh', src: ig + 'DhNS6H7mG_f/', wb: 'Auto',
+    look: { sim: 'standard', sat: 1, hue: 0, key: 1, con: 1, hi: 1, sh: -1, wx: 3, wy: -2, ev: .3 } },
+  { id: 'raimuse2', cam: 'gr4', name: 'Räi Muse II', by: 'rai.ricoh', src: ig + 'Dhh3CmrGDMx/', wb: 'Auto',
+    look: { sim: 'positive', sat: 2, hue: 2, key: -1, con: 2, hi: -1, sh: -2, wx: -2, wy: -2, ev: .3 } },
+  { id: 'kodakchrome', cam: 'gr4', name: 'Kodak Chrome', by: 'Ricoh Recipes', src: rr + 'the-street-collection/', wb: 'Daylight',
+    look: { sim: 'positive', sat: 3, hue: -1, key: -2, con: -2, hi: 2, sh: -4, sharp: 1, clarity: 2, sc: 1, wx: 10, wy: 4, ev: 2 / 3 } },
+  { id: 'travelog', cam: 'gr4', name: 'Travelog', by: 'Ricoh Recipes', src: rr + 'the-starter-collection/', wb: 'Cloudy',
+    look: { sim: 'positive', sat: 4, hue: -1, key: 3, hi: -3, sh: 1, sharp: -1, clarity: -2, grain: 2, gsize: 1, sc: 2, wx: -9, wy: 8, temp: 40 } },
+  { id: 'ektaslide', cam: 'gr4', name: 'EktaSlide', by: 'Ricoh Recipes', src: rr + 'the-starter-collection/', wb: 'Auto, white priority',
+    look: { sim: 'positive', sat: 2, hue: 2, key: 2, con: 4, hi: -4, sharp: 1, clarity: 1, grain: 1, sc: 3, wx: 8, wy: 6, temp: -10, ev: 1 / 3 } },
+  { id: 'procolor', cam: 'gr4', name: 'Pro Color', by: 'Ricoh Recipes', src: rr + 'the-starter-collection/', wb: 'Daylight',
+    look: { sim: 'negative', sat: 4, hue: -2, key: 3, con: 3, hi: -2, sh: 4, sharp: -1, clarity: -1, grain: 1, gsize: 1, sc: 3, wx: 10, wy: 5 } },
+  { id: 'classicem', cam: 'gr4', name: 'Classic Emulsion', by: 'Ricoh Recipes', src: rr + 'film-collection/', wb: 'Daylight',
+    look: { sim: 'negative', sat: 1, hue: -3, key: 1, con: 2, hi: -3, sh: 1, sharp: -1, clarity: -2, sc: 3, wx: -5, wy: 12 } },
+  { id: 'pushedbw', cam: 'gr4', name: 'Pushed B&W', by: 'Ricoh Recipes', src: rr + 'the-starter-collection/', wb: 'Cloudy',
+    look: { sim: 'hicon', con: -2, hi: -2, sh: 2, sharp: 1, filter: 2, clarity: 1, grain: 3, gsize: 1, sc: 2, wx: -5, wy: 14, temp: 40 } },
+
+  { id: 'alpine', cam: 'x100v', name: 'Alpine Negative', by: 'visualsof.astrid', src: ig + 'DBeYTi8oomi/', wb: 'Shade',
+    note: 'The author also lowered clarity and added warmth in Lightroom. Soft glow and bloom here stand in for that step.',
+    look: { sim: 'neg', dr: 2, ccfx: 2, wx: 2, wy: -4, hi: -2, sh: 1, color: 4, clarity: -4, temp: 34, ev: .4, glow: 4, bloom: 3 } },
+  { id: 'ultramax', cam: 'x100v', name: 'Kodak Ultramax 400', by: 'ianparikesit.jrnl', src: ig + 'DR1hckmkpE4/', wb: 'Daylight',
+    look: { sim: 'chrome', dr: 1, hi: 1, sh: 1, color: 2, clarity: 2, cce: 1, ccfx: 1, wx: 1, wy: -5 } },
+  { id: 'leicax', cam: 'x100v', name: 'Leica X', by: 'byduck.film', src: ig + 'DgieGUIElL0/', wb: 'Auto',
+    look: { sim: 'chrome', dr: 1, hi: -1, sh: 0, color: 4, cce: 2, ccfx: 2, wx: 1, wy: -2 } },
+  { id: 'ncfuji', cam: 'x100v', name: 'Cinematic Neg.', by: 'hmfarisan', src: ig + 'DWRCEARGCVl/', wb: '6600K',
+    look: { sim: 'neg', dr: 1, hi: -2, sh: -.5, color: -1, sharp: 1, cce: 1, ccfx: 1, grain: 1, wx: 2, wy: -3, temp: 18 } },
+  { id: 'k64', cam: 'x100v', name: 'Kodachrome 64', by: 'Fuji X Weekly', src: fxw + '2020/05/27/my-fujifilm-x100v-kodachrome-64-film-simulation-recipe/', wb: 'Daylight',
+    look: { sim: 'chrome', dr: 1, grain: 1, cce: 2, ccfx: 1, wx: 2, wy: -5, color: 2, sharp: 1, clarity: 3, ev: 1 / 3 } },
+  { id: 'portra400', cam: 'x100v', name: 'Portra 400', by: 'Fuji X Weekly', src: fxw + '2020/06/10/fujifilm-x100v-film-simulation-kodak-portra-400/', wb: 'Daylight',
+    look: { sim: 'chrome', dr: 2, grain: 2, cce: 2, ccfx: 1, wx: 3, wy: -5, hi: -1, sh: -2, color: 2, sharp: -2, clarity: 2, ev: 2 / 3 } },
+  { id: 'portra2', cam: 'x100v', name: 'Portra 400 v2', by: 'Fuji X Weekly', src: fxw + '2020/12/30/fujifilm-x100v-film-simulation-recipe-kodak-portra-400-v2/', wb: '5200K',
+    look: { sim: 'chrome', dr: 2, grain: 2, cce: 2, ccfx: 1, wx: 1, wy: -6, sh: -2, color: 2, sharp: -2, clarity: -2, ev: 2 / 3 } },
+  { id: 'reggie', cam: 'x100v', name: 'Reggie’s Portra', by: 'Fuji X Weekly', src: fxw + '2022/06/11/fujifilm-x-trans-iv-film-simulation-recipe-reggies-portra/', wb: 'Auto',
+    look: { sim: 'chrome', dr: 1, grain: 1, cce: 2, ccfx: 1, wx: 2, wy: -4, hi: -1, sh: -1, color: 2, sharp: -2 } },
+  { id: 'gold200', cam: 'x100v', name: 'Kodak Gold 200', by: 'Fuji X Weekly', src: fxw + '2020/04/16/my-fujifilm-x-t30-kodak-gold-200-film-simulation-recipe/', wb: 'Daylight',
+    look: { sim: 'chrome', dr: 1, grain: 2, wx: 4, wy: -5, hi: -2, sh: 1, color: 3, sharp: -2, ev: 2 / 3 } },
+  { id: 'superia', cam: 'x100v', name: 'Superia 100', by: 'Fuji X Weekly', src: fxw + '2020/06/09/fujifilm-x100v-film-simulation-recipe-fujicolor-superia-100/', wb: 'Daylight',
+    look: { sim: 'neg', dr: 1, grain: 1, cce: 2, ccfx: 1, wy: -1, hi: -1, sh: -2, color: 1, sharp: -2, clarity: -2, ev: 1 / 3 } },
+  { id: 'nostalgic', cam: 'x100v', name: 'Nostalgic Negative', by: 'Fuji X Weekly', src: fxw + '2021/02/07/new-nostalgic-negative-film-simulation-x-trans-iv-nostalgic-negative-recipe/', wb: 'Auto',
+    look: { sim: 'chrome', dr: 1, grain: 1, gsize: 1, cce: 2, ccfx: 2, wx: 3, wy: -5, hi: -1, color: 4, clarity: -5, ev: 2 / 3 } },
+  { id: 'pacific', cam: 'x100v', name: 'Pacific Blues', by: 'Fuji X Weekly', src: fxw + '2022/08/04/fujifilm-x-e4-x-trans-iv-film-simulation-recipe-pacific-blues/', wb: '5800K',
+    look: { sim: 'neg', dr: 2, grain: 2, gsize: 1, cce: 2, ccfx: 2, wx: 1, wy: -3, hi: -2, sh: 3, color: 4, sharp: -2, clarity: -3, temp: 8, ev: 2 / 3 } },
+  { id: 'fxpositive', cam: 'x100v', name: 'Positive Film', by: 'Fuji X Weekly', src: fxw + '2021/06/01/fujifilm-x-e4-x-trans-iv-film-simulation-recipe-positive-film/', wb: '2950K',
+    look: { sim: 'neg', dr: 2, grain: 1, gsize: 1, cce: 2, ccfx: 2, wx: 7, wy: -9, hi: 1, sh: 2, color: 4, sharp: -2, clarity: -4, temp: -45, ev: 1 / 3 } },
+  { id: 'cinestill', cam: 'x100v', name: 'CineStill 800T', by: 'Fuji X Weekly', src: fxw + '2020/10/06/fujifilm-x100v-film-simulation-recipe-cinestill-800t/', wb: 'Fluorescent 3',
+    look: { sim: 'eterna', dr: 2, grain: 2, gsize: 1, cce: 2, ccfx: 2, wx: -6, wy: -4, sh: 2, color: 4, sharp: -3, clarity: -5, temp: -18, halo: 6, bloom: 2 } },
+  { id: 'trix', cam: 'x100v', name: 'Tri-X 400', by: 'Fuji X Weekly', src: fxw + '2020/06/18/fujifilm-x100v-film-simulation-recipe-kodak-tri-x-400/', wb: 'Daylight',
+    look: { sim: 'acros', filter: 1, dr: 1, grain: 2, gsize: 1, cce: 2, wx: 9, wy: -9, sh: 3, sharp: 1, clarity: 4, ev: 1 / 3 } },
+];
+
+/* ---------- Edits ---------- */
+const controlsFor = (cam, mono) => CAMERAS[cam].controls.filter(c => mono ? !c.color : !c.mono);
+function fullLook(cam, look = {}) {
+  const out = { sim: CAMERAS[cam].first, wx: 0, wy: 0 };
+  for (const c of [...CAMERAS[cam].controls, ...EXTRAS]) out[c.id] = c.def;
+  return Object.assign(out, look);
+}
+const simOf = e => SIMS[e.cam][e.look.sim];
+
+/* ---------- Edit → shader numbers ---------- */
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const TONES = [[0, 0], [.012, .038], [.034, .016], [.022, -.026], [-.006, -.036], [-.026, .010]];
+const FILTERS = [[.25, .65, .10], [.36, .60, .04], [.68, .30, .02], [.14, .78, .08]];
+
+function resolve(edit) {
+  const L = edit.look, f = simOf(edit), fuji = edit.cam === 'x100v';
+  const p = {
+    ct: f.ct, hi: f.hi, sh: f.sh, key: f.key, black: f.black, white: f.white, chan: f.chan,
+    sat: f.sat, satSh: f.satSh, satHi: f.satHi, tsh: [...f.tsh], thi: [...f.thi], mono: f.mono ? 1 : 0,
+    filter: FILTERS[L.filter || 0], rot: 0, cce: 0, ccfx: 0, ev: L.ev,
+    clar: f.clar + L.clarity, sharp: L.sharp, vig: L.vig * .06, halo: L.halo / 10, glow: L.glow / 10, bloom: L.bloom / 10, spread: L.spread / 10,
+    hue: new Float32Array(24), strength: edit.strength / 100, grain: 0, cells: 2600,
+  };
+  HUES.forEach((h, i) => p.hue.set(f.hue[h] || [0, 0, 0], i * 3));
+  let r = 0, g = 0, b = 0;                                    // white balance gains, log scale
+  if (fuji) {
+    p.hi += L.hi * .2 - L.dr * .3; p.sh += L.sh * .2 - L.dr * .06;
+    p.sat *= 1 + L.color * .06; p.cce = L.cce / 2; p.ccfx = L.ccfx / 2;
+    p.tsh[0] += L.mg * .0016; p.thi[0] += L.mg * .0012; p.tsh[1] += L.wc * .0022; p.thi[1] += L.wc * .0018;
+    r = L.wx * .018; b = L.wy * .022;
+    p.grain = [0, .045, .085][L.grain]; p.cells = [2600, 1700][L.gsize];
+  } else {
+    p.sat *= 1 + L.sat * .055; p.rot = L.hue * 1.6; p.key += L.key * .08; p.ct += L.con * .055;
+    p.hi += L.hi * .18; p.sh += L.sh * .18 - L.sc * .16; p.vig += L.shade * .05;
+    if (f.mono) { const t = TONES[L.tone]; p.tsh[0] += t[0]; p.tsh[1] += t[1]; p.thi[0] += t[0] * .5; p.thi[1] += t[1] * .5; }
+    r = L.wx * .009; b = L.wx * -.013; g = L.wy * .0075;
+    p.grain = [0, .04, .07, .11][L.grain]; p.cells = [2600, 1900, 1350][L.gsize];
+  }
+  if (f.grain && !L.grain) { p.grain = f.grain * .1; }
+  r += L.temp * .0026; b -= L.temp * .0036;
+  const wb = [r, g, b].map(Math.exp), y = wb[0] * .2126 + wb[1] * .7152 + wb[2] * .0722;
+  p.wb = wb.map(v => v / y);                                  // keep brightness steady while colour moves
+  p.hi = clamp(p.hi, -2.6, .97); p.sh = clamp(p.sh, -2.6, .97);
+  return p;
+}
+
+globalThis.Looks = { SIMS, CAMERAS, EXTRAS, LIGHT, TEMP, RECIPES, controlsFor, fullLook, simOf, resolve };
+})();

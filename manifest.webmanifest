@@ -1,0 +1,10 @@
+{
+  "name": "Ricoh look",
+  "short_name": "Ricoh look",
+  "description": "Grade photos with Ricoh GR IV and Fujifilm X100V recipes.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#000000",
+  "theme_color": "#000000",
+  "icons": [{ "src": "assets/icon-512.png", "sizes": "512x512", "type": "image/png" }, { "src": "assets/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}
