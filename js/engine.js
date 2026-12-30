@@ -7,7 +7,7 @@ const VERT = `#version 300 es
 void main(){ vec2 p=vec2(gl_VertexID==1?3.:-1., gl_VertexID==2?3.:-1.); gl_Position=vec4(p,0.,1.); }`;
 
 const COMMON = `#version 300 es
-precision highp float; precision highp int; precision highp sampler2DArray;
+precision highp float; precision highp int; precision highp sampler2D; precision highp sampler2DArray;
 const vec3 LUMA=vec3(.2126,.7152,.0722);
 vec3 enc(vec3 c){ c=max(c,0.); return mix(12.92*c, 1.055*pow(c,vec3(1./2.4))-.055, step(.0031308,c)); }
 vec3 dec(vec3 c){ c=max(c,0.); return mix(c/12.92, pow((c+.055)/1.055,vec3(2.4)), step(.04045,c)); }
@@ -15,12 +15,16 @@ vec3 dec(vec3 c){ c=max(c,0.); return mix(c/12.92, pow((c+.055)/1.055,vec3(2.4))
 
 /* Small blurred copies of the photo: one for clarity, one of everything for soft glow, and two of
    just the lights for bloom. Glow is blurred in linear light, as glass would scatter it, so a
-   lamp spreads much further than a white wall. Values are stored divided by 4 for headroom. */
+   lamp spreads much further than a white wall. Values are stored divided by 4 for headroom.
+   Picks 4 and 5 build the edge-aware bases behind Depth (a guided filter): brightness and its square,
+   then, once those are blurred, the line a*y+b that smooths flat areas and leaves strong edges alone. */
 const BLUR = COMMON + `
-uniform sampler2D u_tex; uniform vec2 u_dir; uniform float u_sigma; uniform int u_pick,u_lin; uniform vec2 u_res; out vec4 o;
+uniform sampler2D u_tex; uniform vec2 u_dir; uniform float u_sigma,u_eps; uniform int u_pick,u_lin; uniform vec2 u_res; out vec4 o;
 void main(){
   vec2 uv=gl_FragCoord.xy/u_res;
   if(u_pick==1){ o=vec4(enc(texture(u_tex,uv).rgb),1.); return; }
+  if(u_pick==4){ float y=dot(enc(texture(u_tex,uv).rgb),LUMA); o=vec4(y,y*y,0.,1.); return; }
+  if(u_pick==5){ vec2 m=texture(u_tex,uv).rg; float v=max(m.y-m.x*m.x,0.), a=v/(v+u_eps); o=vec4(a,m.x*(1.-a),0.,1.); return; }
   if(u_pick==2){ o=vec4(enc(texture(u_tex,uv).rgb*.25),1.); return; }
   if(u_pick==3){                                  /* clipped whites were brighter than white: give some back */
     vec3 c=texture(u_tex,uv).rgb; float y=dot(c,LUMA);
@@ -31,7 +35,7 @@ void main(){
 }`;
 
 const GRADE = COMMON + `
-uniform sampler2D u_src,u_soft,u_mist,u_near,u_far;
+uniform sampler2D u_src,u_soft,u_mist,u_near,u_far,u_form,u_mass;
 uniform mat3 u_m; uniform vec2 u_off,u_size,u_step; uniform float u_flipH,u_split,u_dims;
 uniform int u_mode;
 uniform vec3 u_wb,u_filter; uniform float u_ev,u_ct,u_hi,u_sh,u_key,u_black,u_white,u_chan;
@@ -39,7 +43,7 @@ uniform float u_sat,u_satSh,u_satHi,u_rot,u_cce,u_ccfx,u_mono,u_strength;
 uniform vec2 u_tsh,u_thi; uniform vec3 u_hue[8];
 uniform sampler2DArray u_layers; uniform int u_masks,u_show; uniform vec4 u_mg[8],u_mk[8],u_ma[24]; uniform float u_aspect;
 uniform vec4 u_tune[3]; uniform int u_tuned,u_curved; uniform float u_vib; uniform sampler2D u_curve; uniform vec2 u_tmi; uniform vec3 u_zone,u_fine;
-uniform float u_clar,u_sharp,u_vig,u_halo,u_glow,u_bloom,u_spread,u_grain,u_cells;
+uniform float u_depth,u_clar,u_sharp,u_vig,u_halo,u_glow,u_bloom,u_spread,u_grain,u_cells;
 out vec4 frag;
 
 const float HC[8]=float[8](29.,60.,105.,140.,195.,255.,300.,345.);
@@ -110,6 +114,19 @@ void adjust(inout vec3 c,inout vec3 b,float fine,vec4 A,vec4 B,vec4 C){
   if(A.y!=0.){ y=clamp(dot(e,LUMA),1e-4,1.); const float p=.46; float s=exp2(A.y*.75), z=y<p?p*pow(y/p,s):1.-(1.-p)*pow((1.-y)/(1.-p),s); e*=mix(1.,z/y,.75); e+=(z-dot(e,LUMA)); }
   c=dec(e);
   if(C.x!=0.){ vec3 l=toLab(c); l.yz*=1.+C.x; c=max(fromLab(l),0.); }
+}
+/* Depth: model the forms in a photo, with very little halo. The large base says how light an area is, the small one how
+   light each shape in it is. What stands out from its surroundings gets lighter, warmer and richer; what falls
+   back gets darker and cooler. Fine detail follows, except in flat areas, where it would only be noise. */
+vec3 depth(vec3 c,vec2 near,vec2 far){
+  vec3 e=enc(c); float y=dot(e,LUMA), n=near.x*y+near.y, f=far.x*y+far.y;
+  float form=n-f, detail=y-n, room=1.-pow(abs(2.*clamp(y,0.,1.)-1.),3.);
+  float add=u_depth*room*(1.5*form/(1.+3.*abs(form))+1.1*smoothstep(.02,.3,near.x)*detail/(1.+4.*abs(detail)));
+  float z=clamp(y+add,0.,1.);
+  e=mix(e*z/max(y,1e-3),e+(z-y),.3);
+  vec3 lab=toLab(dec(max(e,0.))); float s=clamp(form*7.,-1.,1.)*u_depth*room;
+  lab.yz*=1.+.22*s+.1*u_depth*room; lab.yz+=s*vec2(.004,.014);
+  return max(fromLab(lab),0.);
 }
 /* Linear RGB in, display-encoded RGB out. */
 vec3 grade(vec3 c,vec3 blur,float fine){
@@ -189,6 +206,7 @@ void main(){
     else e+=d*u_clar*.055;
   }
   c=dec(clamp(e,0.,1.));
+  if(u_depth>0.) c=depth(c,texture(u_form,uv).rg,texture(u_mass,uv).rg);
   if(u_glow>0.){
     vec3 m=dec(texture(u_mist,uv).rgb)*4.;
     c=mix(c,m,u_glow*.3);                          /* scatter: detail softens, light is only moved around */
@@ -221,6 +239,7 @@ class Engine {
     this.canvas = canvas;
     this.maxTex = Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE), 16384);
     this.floats = !!gl.getExtension('EXT_color_buffer_float');
+    this.halves = this.floats || !!gl.getExtension('EXT_color_buffer_half_float');
     this.grade = this.program(GRADE); this.blur = this.program(BLUR);
     gl.bindVertexArray(gl.createVertexArray());
     this.fbo = gl.createFramebuffer();
@@ -260,7 +279,7 @@ class Engine {
   }
   setImage(bitmap) {
     const gl = this.gl, w = bitmap.width, h = bitmap.height;
-    if (this.img) for (const t of ['src', 'soft', 'mist', 'near', 'far', 'layers']) gl.deleteTexture(this.img[t]);
+    if (this.img) for (const t of ['src', 'soft', 'mist', 'near', 'far', 'form', 'mass', 'layers']) gl.deleteTexture(this.img[t]);
     const src = gl.createTexture();
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, src);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, bitmap);
@@ -271,7 +290,18 @@ class Engine {
       const k = edge / Math.max(w, h);
       return this.blurred(src, Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)), pick, sigma);
     };
-    this.img = { src, w, h, soft: blur(512, 1, 7), mist: blur(512, 2, 5), near: blur(512, 3, 5), far: blur(256, 3, 13), layers: null, mask: Masks.size(w, h) };
+    this.img = { src, w, h, soft: blur(512, 1, 7), mist: blur(512, 2, 5), near: blur(512, 3, 5), far: blur(256, 3, 13), form: null, mass: null, layers: null, mask: Masks.size(w, h) };
+  }
+  /* What Depth needs, made the first time a photo uses it. */
+  bases(edit) {
+    const i = this.img; if (!i || i.form || !edit.look.depth) return;
+    const base = (edge, sigma, eps) => {
+      const gl = this.gl, k = Math.min(1, edge / Math.max(i.w, i.h)), w = Math.max(1, Math.round(i.w * k)), h = Math.max(1, Math.round(i.h * k));
+      const m = this.blurred(i.src, w, h, 4, sigma), t = this.blurred(m, w, h, 5, sigma, this.halves ? eps : 1e6);
+      gl.deleteTexture(m); return t;
+    };
+    this.gl.activeTexture(this.gl.TEXTURE0);
+    i.form = base(512, 5, .006); i.mass = base(256, 14, .03);
   }
   /* The painted part of mask i: RGBA bytes at mask size, or just a [x, y, w, h] piece of it. */
   setLayer(i, data, [x, y, w, h] = [0, 0, ...this.img.mask]) {
@@ -305,9 +335,9 @@ class Engine {
     }
     gl.activeTexture(gl.TEXTURE0);
   }
-  blurred(src, w, h, pick, sigma) {
-    const gl = this.gl, { p, u } = this.blur, a = this.texture(w, h), b = this.texture(w, h);
-    gl.useProgram(p); gl.uniform1i(u.u_tex, 0); gl.uniform2f(u.u_res, w, h); gl.uniform1f(u.u_sigma, sigma); gl.uniform1i(u.u_lin, pick > 1 ? 1 : 0);
+  blurred(src, w, h, pick, sigma, eps = 0) {
+    const gl = this.gl, { p, u } = this.blur, fmt = pick > 3 && this.halves ? gl.RGBA16F : gl.RGBA8, a = this.texture(w, h, fmt), b = this.texture(w, h, fmt);
+    gl.useProgram(p); gl.uniform1i(u.u_tex, 0); gl.uniform2f(u.u_res, w, h); gl.uniform1f(u.u_sigma, sigma); gl.uniform1i(u.u_lin, pick > 1 && pick < 4 ? 1 : 0); gl.uniform1f(u.u_eps, eps);
     const pass = (from, to, mode, dx, dy) => {
       this.target(to, w, h); gl.bindTexture(gl.TEXTURE_2D, from);
       gl.uniform1i(u.u_pick, mode); gl.uniform2f(u.u_dir, dx, dy); gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -343,11 +373,12 @@ class Engine {
     ['src', 'soft', 'mist', 'near', 'far'].forEach((k, i) => {
       gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, this.img && this.img[k]); gl.uniform1i(u['u_' + k], i);
     });
+    ['form', 'mass'].forEach((k, i) => { gl.activeTexture(gl.TEXTURE7 + i); gl.bindTexture(gl.TEXTURE_2D, this.img && this.img[k]); gl.uniform1i(u['u_' + k], 7 + i); });
     gl.activeTexture(gl.TEXTURE0);
     gl.uniform1i(u.u_mode, 0);
     gl.uniform3fv(u.u_wb, P.wb); gl.uniform3fv(u.u_filter, P.filter); gl.uniform3fv(u.u_hue, P.hue);
     gl.uniform2fv(u.u_tsh, P.tsh); gl.uniform2fv(u.u_thi, P.thi);
-    for (const k of ['ev', 'ct', 'hi', 'sh', 'key', 'black', 'white', 'chan', 'sat', 'satSh', 'satHi', 'rot', 'cce', 'ccfx', 'mono', 'strength', 'clar', 'sharp', 'vig', 'halo', 'glow', 'bloom', 'spread', 'grain', 'cells'])
+    for (const k of ['ev', 'ct', 'hi', 'sh', 'key', 'black', 'white', 'chan', 'sat', 'satSh', 'satHi', 'rot', 'cce', 'ccfx', 'mono', 'strength', 'depth', 'clar', 'sharp', 'vig', 'halo', 'glow', 'bloom', 'spread', 'grain', 'cells'])
       gl.uniform1f(u['u_' + k], P[k]);
     const t = P.tune; gl.uniform4fv(u.u_tune, t); gl.uniform1i(u.u_tuned, t.some(Boolean) ? 1 : 0); gl.uniform1f(u.u_vib, P.vib);
     gl.uniform2fv(u.u_tmi, P.tmi); gl.uniform3fv(u.u_zone, P.zone);
@@ -369,6 +400,7 @@ class Engine {
   }
   /* Draw to the visible canvas. off/size place the photo, in device pixels from the top left. */
   draw(edit, { off, size, split = -1, whole = false, show = -1 }) {
+    this.bases(edit);
     const gl = this.gl, { width, height } = this.canvas;
     this.target(null, width, height);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
@@ -379,6 +411,7 @@ class Engine {
   }
   /* Render a w×h window of the finished photo, scaled to `size`, and read it back. */
   read(edit, size, x = 0, y = 0, w = size[0], h = size[1], split = -1) {
+    this.bases(edit);
     const gl = this.gl, key = w + 'x' + h;
     if (this.targets.key !== key) { if (this.targets.tex) gl.deleteTexture(this.targets.tex); this.targets = { key, tex: this.texture(w, h) }; }
     const u = this.uniforms(edit, false);

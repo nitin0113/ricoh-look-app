@@ -25,6 +25,7 @@ const SIMS = {
     neghi:    film({ name: 'PRO Neg. Hi', ct: .12, hi: -.1, sh: .1, chan: .35, sat: .92, hue: { orange: [-2, -.05, .015], blue: [0, -.05, 0] } }),
     negstd:   film({ name: 'PRO Neg. Std', ct: -.08, hi: -.25, sh: -.1, chan: .3, sat: .86, hue: { orange: [-2, -.05, .015], green: [-3, -.08, 0], blue: [0, -.06, .01] } }),
     neg:      film({ name: 'Classic Neg.', ct: .24, hi: -.15, sh: .2, chan: .6, sat: .9, satSh: .8, tsh: [-.010, -.004], thi: [.003, .008], hue: { red: [4, .12, -.03], orange: [-3, -.02, -.01], yellow: [-8, -.12, -.01], green: [14, -.26, -.045], cyan: [-6, -.12, -.03], blue: [-14, -.16, -.03], purple: [-6, -.15, 0], magenta: [8, -.1, 0] } }),
+    nostalgic: film({ name: 'Nostalgic Neg.', ct: .06, hi: -.4, sh: .1, white: .985, chan: .5, sat: .94, satSh: 1.08, tsh: [.004, .004], thi: [.004, .022], hue: { red: [5, .08, -.02], orange: [3, .05, -.005], yellow: [-5, -.04, -.01], green: [-14, -.16, -.03], cyan: [-6, -.16, -.02], blue: [-10, -.16, -.02], magenta: [6, -.1, 0] } }),
     eterna:   film({ name: 'ETERNA', ct: -.16, hi: -.5, sh: -.25, black: .025, white: .975, chan: .2, sat: .7, tsh: [-.004, -.004], hue: { red: [2, -.05, 0], green: [-4, -.1, 0], cyan: [-3, .05, 0], blue: [-6, -.02, -.01] } }),
     acros:    film({ name: 'ACROS', mono: true, ct: .16, hi: .05, sh: .1 }),
     mono:     film({ name: 'Monochrome', mono: true, ct: .06 }),
@@ -127,8 +128,10 @@ CAMERAS.edit = {
 };
 /* Glass and light, which neither camera menu covers.
    Bloom: only bright things spill, blacks stay black (the GR IV HDF filter).
-   Soft glow: the whole frame scatters a little, like a mist filter. */
+   Soft glow: the whole frame scatters a little, like a mist filter.
+   Depth: light and shade on the shapes in the photo, so it looks less flat. */
 const LIGHT = [
+  range('depth', 'Depth', 0, 10),
   range('bloom', 'Bloom', 0, 10), range('glow', 'Soft glow', 0, 10), range('spread', 'Glow spread', 0, 10, { def: 5 }),
   range('halo', 'Halation', 0, 10), range('vig', 'Vignette', 0, 10),
 ];
@@ -151,7 +154,8 @@ const fxw = 'https://fujixweekly.com/', rr = 'https://ricohrecipes.com/', ig = '
 const th = 'https://www.threads.com/@oterucoffeee/post/Dhir9DTmUIj';
 const matched = 'The author hasn’t published any settings. This look was matched to the photos in the post by eye and by measuring them.';
 const danny = 'https://www.instagram.com/reel/Dgj89Wlojdu/';
-const cards = 'The settings are from the creator’s own card. The finish, with its light glow, was matched to their sample photos.';
+const shado = 'https://www.instagram.com/reel/DfYKXZ0goHd/';
+const cards = 'The settings are from the creator’s own card. The finish, with its light and depth, was matched to their sample photos.';
 const RECIPES = [
   { id: 'rai', cam: 'gr4', name: 'Räi Ricoh', by: 'rai.ricoh', src: ig + 'Dge6OXlGIcd/', wb: 'Auto',
     look: { sim: 'positive', sat: 3, hue: 2, key: 1, con: 2, hi: 0, sh: 2, wx: 2, wy: 2, ev: .3 } },
@@ -197,14 +201,29 @@ const RECIPES = [
     look: { sim: 'neg', dr: 2, grain: 1, gsize: 1, cce: 1, ccfx: 1, wx: 2, wy: -1, hi: -2, sh: -.5, color: 4, sharp: -1, clarity: -3, ev: -.4, temp: 48, glow: 2, bloom: 3,
       fit: { sim: 'neg', ct: .4, hi: .55, sh: .35, key: -.18, sat: .02, tsh: [.012, .017], thi: [-.002, .018], hue: { red: [8, .06, 0], orange: [1, .08, 0], yellow: [-3, 0, -.01], green: [-42, -.1, -.01], cyan: [-8, -.24, -.02], blue: [-20, -.2, -.03] } } } },
   { id: 'patinaneg', cam: 'x100v', name: 'Patina Negative', by: 'dannys.frames', src: danny, wb: '6150K', note: cards,
-    look: { sim: 'neg', dr: 2, grain: 1, cce: 2, ccfx: 1, wx: 4, wy: -5, hi: -2, sh: 1, color: 4, clarity: -3, ev: -.2, temp: 30, glow: 1, bloom: 2,
+    look: { sim: 'neg', dr: 2, grain: 1, cce: 2, ccfx: 1, wx: 4, wy: -5, hi: -2, sh: 1, color: 4, clarity: -3, ev: -.2, temp: 30, depth: 3, glow: 1, bloom: 2,
       fit: { sim: 'neg', ct: .28, hi: .5, sh: -.25, key: -.12, black: .012, sat: .03, tsh: [.005, .01], thi: [0, .014], hue: { red: [12, .08, -.01], orange: [1, .08, 0], yellow: [-3, 0, -.01], green: [-24, -.12, -.02], cyan: [2, -.28, -.05], blue: [-4, -.24, -.05] } } } },
   { id: 'veloura', cam: 'x100v', name: 'Veloura', by: 'dannys.frames', src: danny, wb: 'Auto', note: cards,
-    look: { sim: 'neg', dr: 2, grain: 2, gsize: 1, cce: 2, ccfx: 2, wx: 5, wy: -5, hi: -2, sh: 2, color: 4, sharp: -1, clarity: -1, ev: -.35, temp: 10, glow: 2, bloom: 3,
+    look: { sim: 'neg', dr: 2, grain: 2, gsize: 1, cce: 2, ccfx: 2, wx: 5, wy: -5, hi: -2, sh: 2, color: 4, sharp: -1, clarity: -1, ev: -.35, temp: 10, depth: 3, glow: 2, bloom: 3,
       fit: { sim: 'neg', ct: .26, hi: .6, sh: -.5, key: -.18, black: .046, white: .012, sat: -.03, tsh: [-.001, .009], thi: [.012, .022], hue: { red: [6, 0, 0], orange: [-6, .05, .01], yellow: [-8, -.04, 0], green: [-14, -.26, -.02], cyan: [6, -.36, -.06], blue: [-4, -.3, -.06] } } } },
   { id: 'cinder', cam: 'x100v', name: 'Cinder Chrome', by: 'dannys.frames', src: danny, wb: 'Auto', note: cards,
-    look: { sim: 'chrome', dr: 2, grain: 1, cce: 2, wx: 4, wy: -5, hi: -2, sh: 1, color: 4, sharp: -2, clarity: -3, ev: -.2, temp: 22, glow: 2, bloom: 2,
+    look: { sim: 'chrome', dr: 2, grain: 1, cce: 2, wx: 4, wy: -5, hi: -2, sh: 1, color: 4, sharp: -2, clarity: -3, ev: -.2, temp: 22, depth: 3, glow: 2, bloom: 2,
       fit: { sim: 'chrome', ct: .34, hi: .35, sh: .05, key: -.1, black: .006, sat: .06, tsh: [.017, .015], thi: [.003, .021], hue: { red: [2, .16, -.01], orange: [0, .12, 0], yellow: [-3, .06, 0], green: [-16, 0, -.01], cyan: [2, 0, -.03], blue: [-16, 0, -.03] } } } },
+  { id: 'mystical', cam: 'x100v', name: 'Classic Mystical', by: 'shadovisuals', src: shado, wb: 'Auto', note: cards,
+    look: { sim: 'neg', dr: 1, grain: 1, cce: 2, ccfx: 2, wx: 3, wy: -2, hi: -1, sh: -.5, color: 4, sharp: -2, clarity: -1, ev: -.2, temp: 6, depth: 4, glow: 1,
+      fit: { sim: 'neg', ct: .1, hi: .15, black: .022, sat: -.03, tsh: [.003, .006], thi: [.007, .001], hue: { red: [-3, .05, .01], orange: [0, .04, 0], green: [-20, -.14, -.01], cyan: [4, -.22, -.03], blue: [6, -.14, -.02] } } } },
+  { id: 'chromebaby', cam: 'x100v', name: 'Chrome for me Baby', by: 'shadovisuals', src: shado, wb: 'Auto', note: cards,
+    look: { sim: 'chrome', dr: 1, grain: 1, cce: 2, ccfx: 2, wx: 5, wy: -6, hi: -2, sh: -1.5, color: 3, clarity: -4, ev: -.35, temp: 10, depth: 4, glow: 2, bloom: 1,
+      fit: { sim: 'chrome', ct: .24, hi: .2, sh: .2, sat: .02, tsh: [.017, .014], thi: [.002, .008], hue: { red: [4, .08, -.01], orange: [-2, .14, 0], yellow: [-3, .06, 0], green: [-16, .04, 0], cyan: [4, -.34, -.03], blue: [-2, -.34, -.02] } } } },
+  { id: 'albuquerque', cam: 'x100v', name: 'Albuquerque 35', by: 'shadovisuals', src: shado, wb: 'Fluorescent 1', note: cards + ' Nostalgic Neg. is on newer cameras, such as the X100VI.',
+    look: { sim: 'nostalgic', dr: 2, grain: 1, cce: 2, wx: -4, wy: -2, hi: -2, sh: 1, color: 4, clarity: -2, ev: -.2, temp: 38, depth: 4, glow: 1, bloom: 1,
+      fit: { sim: 'nostalgic', ct: .1, hi: .1, sh: -.1, black: .022, tsh: [.013, .013], thi: [.002, .002], hue: { red: [8, .08, -.01], orange: [2, .12, 0], yellow: [-2, .04, 0], green: [-16, -.06, -.01], cyan: [-4, -.36, -.01], blue: [-10, -.36, -.01] } } } },
+  { id: 'graymatter', cam: 'x100v', name: 'Acros Gray Matter', by: 'shadovisuals', src: shado, wb: 'Auto', note: cards,
+    look: { sim: 'acros', filter: 2, grain: 1, wx: 4, wy: -6, hi: -1.5, sh: 3.5, sharp: 3, clarity: -2, ev: -.35, depth: 4, glow: 1, bloom: 2,
+      fit: { sim: 'acros', ct: .22, hi: .15, sh: -.45, key: -.22, black: .016 } } },
+  { id: 'dreamcars', cam: 'x100v', name: 'Dream Cars Astia', by: 'shadovisuals', src: shado, wb: '5700K', note: cards,
+    look: { sim: 'astia', dr: 1, cce: 1, wx: -1, wy: 1, hi: 1, sh: 2, color: 4, sharp: 2, clarity: 2, ev: -.1, temp: 8, depth: 4,
+      fit: { sim: 'astia', ct: .1, sh: -.15, sat: -.1, tsh: [-.003, -.002], thi: [-.002, .004], hue: { red: [0, .06, -.01], green: [-6, -.24, -.02], cyan: [2, -.22, -.03], blue: [-10, -.34, -.06], purple: [-6, -.3, 0] } } } },
   { id: 'summerchrome', cam: 'x100v', name: 'Summer Chrome', by: 'osanbilgi', src: ig + 'DgsjGq1CCTC/', wb: 'Auto',
     look: { sim: 'chrome', dr: 2, grain: 2, gsize: 1, cce: 2, wx: 5, wy: -6, hi: -2, sh: -2, color: 4, clarity: -4, ev: -.5, temp: -36, fit: { sim: 'chrome', ct: .08, sh: .14, white: -.01, sat: .13, clar: 2, tsh: [.002, .001], hue: { orange: [-2.4, .03, 0], yellow: [-1.9, .06, 0], blue: [-6, .02, 0] } } } },
   { id: 'cubanneg', cam: 'x100v', name: 'Classic Cuban Neg.', by: 'osanbilgi', src: ig + 'DgsjGq1CCTC/', wb: 'Auto',
@@ -281,7 +300,7 @@ function resolve(edit) {
     ct: f.ct, hi: f.hi, sh: f.sh, key: f.key, black: f.black, white: f.white, chan: f.chan,
     sat: f.sat, satSh: f.satSh, satHi: f.satHi, tsh: [...f.tsh], thi: [...f.thi], mono: f.mono ? 1 : 0,
     filter: FILTERS[L.filter || 0], rot: 0, cce: 0, ccfx: 0, ev: L.ev,
-    clar: f.clar + (L.clarity || 0), sharp: L.sharp, vig: L.vig * .06, halo: L.halo / 10, glow: L.glow / 10, bloom: L.bloom / 10, spread: L.spread / 10,
+    clar: f.clar + (L.clarity || 0), sharp: L.sharp, vig: L.vig * .06, halo: L.halo / 10, depth: L.depth / 10, glow: L.glow / 10, bloom: L.bloom / 10, spread: L.spread / 10,
     hue: new Float32Array(24), strength: edit.strength / 100, grain: 0, cells: 2600,
   };
   // A recipe can carry small corrections for the film it was tuned on; they go if you change film.

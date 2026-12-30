@@ -491,7 +491,7 @@ function lightPanel() {
   return [
     segment(quick.map(([n, o]) => [n, Object.keys(o).every(k => L[k] === o[k]), () => set(o)]), 'Light presets'),
     ...controls(LIGHT),
-    !narrow.matches && el('p', { className: 'foot', textContent: 'Bloom spills light from windows and lamps and leaves blacks alone. Soft glow mists the whole frame. Halation adds the red ring film gives bright lights.' }),
+    !narrow.matches && el('p', { className: 'foot', textContent: 'Depth shapes light and shade, so the photo looks less flat. Bloom spills light from windows and lamps and leaves blacks alone. Soft glow mists the whole frame. Halation adds the red ring film gives bright lights.' }),
   ].filter(Boolean);
 }
 function framePanel() {
@@ -931,7 +931,7 @@ async function exportLut() {
   $('#exporter').close();
   try {
     await save(new Blob([text], { type: 'text/plain' }), slug(name) + (downloads ? '.cube.txt' : '.cube'));   // claude.ai refuses .cube
-    toast(`LUT saved.${downloads ? ' Remove “.txt” from its name before loading it.' : ''} It holds colour and tone only, without masks, grain, glow or sharpness.`, 6000);
+    toast(`LUT saved.${downloads ? ' Remove “.txt” from its name before loading it.' : ''} It holds colour and tone only, without masks, depth, grain, glow or sharpness.`, 6000);
   } catch (err) { toast(saveError(err), 5000); }
 }
 function openExport() {
