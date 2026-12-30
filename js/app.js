@@ -709,11 +709,27 @@ function wire() {
   new ResizeObserver(layout).observe(stage);
   narrow.addEventListener('change', () => setTab(tab === 'looks' || tab === 'adjust' ? (narrow.matches ? 'looks' : 'adjust') : tab));
 }
+/* Store the app on the device and keep it current. Skipped where it can't work: opened as a file, or inside claude.ai. */
+async function offline() {
+  const sw = navigator.serviceWorker;
+  if (location.protocol === 'file:' || !sw) return;
+  let installed = !!sw.controller; const first = !installed;
+  sw.addEventListener('controllerchange', () => {         // a new version has just been stored
+    if (!installed) { installed = true; return; }
+    const untouched = !cur || photos.length === 1 && cur.sample && !cur.past.length && !$('dialog[open]');
+    if (untouched) location.reload(); else toast('A new version is ready. You’ll get it next time you open the app.', 5000);
+  });
+  try {
+    const reg = await sw.register('sw.js', { updateViaCache: 'none' });
+    document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && reg.update().catch(() => {}));   // a Home Screen app can stay open for days
+    await sw.ready; if (first && await caches.match('index.html', { ignoreSearch: true })) toast('Ready to use offline.');
+  } catch { /* online only */ }
+}
 async function start() {
   try { engine = new Engine(canvas); }
   catch (err) { console.error(err); return toast('This editor needs WebGL 2. Turn on hardware acceleration, or try another browser.', 0); }
   if (location.protocol !== 'file:') document.head.append(el('link', { rel: 'manifest', href: 'manifest.webmanifest' }));
-  wire(); gestures(); buildCropper(); setTab(narrow.matches ? 'looks' : 'adjust');
+  offline(); wire(); gestures(); buildCropper(); setTab(narrow.matches ? 'looks' : 'adjust');
   window.claude?.use?.('downloads').then(d => { downloads = d; });
   const bin = atob(SAMPLE.split(',')[1]), file = new File([Uint8Array.from(bin, c => c.charCodeAt(0))], 'sample.jpg', { type: 'image/jpeg' });
   const edit = newEdit(RECIPES[0]);
