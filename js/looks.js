@@ -150,6 +150,8 @@ const NESTED = ['mix', 'zones', 'curve'];
 const fxw = 'https://fujixweekly.com/', rr = 'https://ricohrecipes.com/', ig = 'https://www.instagram.com/p/';
 const th = 'https://www.threads.com/@oterucoffeee/post/Dhir9DTmUIj';
 const matched = 'The author hasn’t published any settings. This look was matched to the photos in the post by eye and by measuring them.';
+const danny = 'https://www.instagram.com/reel/Dgj89Wlojdu/';
+const cards = 'The settings are from the creator’s own card. The finish, with its light glow, was matched to their sample photos.';
 const RECIPES = [
   { id: 'rai', cam: 'gr4', name: 'Räi Ricoh', by: 'rai.ricoh', src: ig + 'Dge6OXlGIcd/', wb: 'Auto',
     look: { sim: 'positive', sat: 3, hue: 2, key: 1, con: 2, hi: 0, sh: 2, wx: 2, wy: 2, ev: .3 } },
@@ -194,6 +196,15 @@ const RECIPES = [
     note: 'The settings are from the creator’s own card. The finish, with its brown shadows, teal skies and light glow, was matched to the photos in the reel.',
     look: { sim: 'neg', dr: 2, grain: 1, gsize: 1, cce: 1, ccfx: 1, wx: 2, wy: -1, hi: -2, sh: -.5, color: 4, sharp: -1, clarity: -3, ev: -.4, temp: 48, glow: 2, bloom: 3,
       fit: { sim: 'neg', ct: .4, hi: .55, sh: .35, key: -.18, sat: .02, tsh: [.012, .017], thi: [-.002, .018], hue: { red: [8, .06, 0], orange: [1, .08, 0], yellow: [-3, 0, -.01], green: [-42, -.1, -.01], cyan: [-8, -.24, -.02], blue: [-20, -.2, -.03] } } } },
+  { id: 'patinaneg', cam: 'x100v', name: 'Patina Negative', by: 'dannys.frames', src: danny, wb: '6150K', note: cards,
+    look: { sim: 'neg', dr: 2, grain: 1, cce: 2, ccfx: 1, wx: 4, wy: -5, hi: -2, sh: 1, color: 4, clarity: -3, ev: -.2, temp: 30, glow: 1, bloom: 2,
+      fit: { sim: 'neg', ct: .28, hi: .5, sh: -.25, key: -.12, black: .012, sat: .03, tsh: [.005, .01], thi: [0, .014], hue: { red: [12, .08, -.01], orange: [1, .08, 0], yellow: [-3, 0, -.01], green: [-24, -.12, -.02], cyan: [2, -.28, -.05], blue: [-4, -.24, -.05] } } } },
+  { id: 'veloura', cam: 'x100v', name: 'Veloura', by: 'dannys.frames', src: danny, wb: 'Auto', note: cards,
+    look: { sim: 'neg', dr: 2, grain: 2, gsize: 1, cce: 2, ccfx: 2, wx: 5, wy: -5, hi: -2, sh: 2, color: 4, sharp: -1, clarity: -1, ev: -.35, temp: 10, glow: 2, bloom: 3,
+      fit: { sim: 'neg', ct: .26, hi: .6, sh: -.5, key: -.18, black: .046, white: .012, sat: -.03, tsh: [-.001, .009], thi: [.012, .022], hue: { red: [6, 0, 0], orange: [-6, .05, .01], yellow: [-8, -.04, 0], green: [-14, -.26, -.02], cyan: [6, -.36, -.06], blue: [-4, -.3, -.06] } } } },
+  { id: 'cinder', cam: 'x100v', name: 'Cinder Chrome', by: 'dannys.frames', src: danny, wb: 'Auto', note: cards,
+    look: { sim: 'chrome', dr: 2, grain: 1, cce: 2, wx: 4, wy: -5, hi: -2, sh: 1, color: 4, sharp: -2, clarity: -3, ev: -.2, temp: 22, glow: 2, bloom: 2,
+      fit: { sim: 'chrome', ct: .34, hi: .35, sh: .05, key: -.1, black: .006, sat: .06, tsh: [.017, .015], thi: [.003, .021], hue: { red: [2, .16, -.01], orange: [0, .12, 0], yellow: [-3, .06, 0], green: [-16, 0, -.01], cyan: [2, 0, -.03], blue: [-16, 0, -.03] } } } },
   { id: 'summerchrome', cam: 'x100v', name: 'Summer Chrome', by: 'osanbilgi', src: ig + 'DgsjGq1CCTC/', wb: 'Auto',
     look: { sim: 'chrome', dr: 2, grain: 2, gsize: 1, cce: 2, wx: 5, wy: -6, hi: -2, sh: -2, color: 4, clarity: -4, ev: -.5, temp: -36, fit: { sim: 'chrome', ct: .08, sh: .14, white: -.01, sat: .13, clar: 2, tsh: [.002, .001], hue: { orange: [-2.4, .03, 0], yellow: [-1.9, .06, 0], blue: [-6, .02, 0] } } } },
   { id: 'cubanneg', cam: 'x100v', name: 'Classic Cuban Neg.', by: 'osanbilgi', src: ig + 'DgsjGq1CCTC/', wb: 'Auto',
