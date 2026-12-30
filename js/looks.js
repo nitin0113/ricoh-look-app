@@ -133,7 +133,16 @@ const LIGHT = [
   range('halo', 'Halation', 0, 10), range('vig', 'Vignette', 0, 10),
 ];
 const TEMP = range('temp', 'Temperature', -100, 100);
-const EXTRAS = [TEMP, ...LIGHT];
+/* The usual photo editor's tone and colour sliders, on top of whatever the camera offers. */
+const TONE = [
+  range('tcon', 'Contrast', -100, 100), range('thi', 'Highlights', -100, 100), range('tsh', 'Shadows', -100, 100),
+  range('twh', 'Whites', -100, 100), range('tbl', 'Blacks', -100, 100), range('vib', 'Vibrance', -100, 100), range('tsat', 'Saturation', -100, 100),
+  range('tex', 'Texture', -100, 100), range('haze', 'Dehaze', -100, 100),
+];
+const EXTRAS = [TEMP, ...LIGHT, ...TONE];
+/* Kept only where changed. mix: colour → [hue, saturation, brightness]. zones: part → [hue°, strength, brightness].
+   curve: rgb, r, g, b → [[x, y], …], 0 to 100. */
+const NESTED = ['mix', 'zones', 'curve'];
 
 /* ---------- Recipes ----------
    Settings are as published at `src`. wb is the white balance the recipe asks for in camera;
@@ -230,7 +239,23 @@ const controlsFor = (cam, mono) => CAMERAS[cam].controls.filter(c => mono ? !c.c
 function fullLook(cam, look = {}) {
   const out = { sim: CAMERAS[cam].first, wx: 0, wy: 0 };
   for (const c of [...CAMERAS[cam].controls, ...EXTRAS]) out[c.id] = c.def;
-  return Object.assign(out, look);
+  Object.assign(out, look);
+  for (const k of NESTED) out[k] = JSON.parse(JSON.stringify(out[k] || {}));
+  return out;
+}
+/* A smooth curve through points that never overshoots (Fritsch and Carlson). 0..1 in and out. */
+function spline(pts) {
+  if (!pts || pts.length < 2) return x => x;
+  const X = pts.map(p => p[0] / 100), Y = pts.map(p => p[1] / 100), n = X.length, d = [], m = [];
+  for (let i = 0; i < n - 1; i++) d[i] = (Y[i + 1] - Y[i]) / Math.max(1e-6, X[i + 1] - X[i]);
+  for (let i = 0; i < n; i++) m[i] = i === 0 ? d[0] : i === n - 1 ? d[n - 2] : d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2;
+  for (let i = 0; i < n - 1; i++) { if (!d[i]) { m[i] = m[i + 1] = 0; continue; } const a = m[i] / d[i], b = m[i + 1] / d[i], s = a * a + b * b; if (s > 9) { const t = 3 / Math.sqrt(s); m[i] = t * a * d[i]; m[i + 1] = t * b * d[i]; } }
+  return x => {
+    if (x <= X[0]) return Y[0]; if (x >= X[n - 1]) return Y[n - 1];
+    let i = 0; while (x > X[i + 1]) i++;
+    const h = X[i + 1] - X[i], t = (x - X[i]) / h, u = 1 - t;
+    return clamp(u * u * (1 + 2 * t) * Y[i] + t * u * u * h * m[i] + t * t * (3 - 2 * t) * Y[i + 1] - t * t * u * h * m[i + 1], 0, 1);
+  };
 }
 const simOf = e => SIMS[e.cam][e.look.sim];
 
@@ -252,6 +277,14 @@ function resolve(edit) {
   const { sim, hue = {}, ...fit } = L.fit && L.fit.sim === L.sim ? L.fit : {};
   for (const k in fit) p[k] = Array.isArray(p[k]) ? p[k].map((v, i) => v + fit[k][i]) : p[k] + fit[k];
   HUES.forEach((h, i) => p.hue.set((f.hue[h] || [0, 0, 0]).map((v, j) => v + (hue[h] || [0, 0, 0])[j]), i * 3));
+  for (const k in L.mix) { const i = HUES.indexOf(k) * 3, [h, s, l] = L.mix[k]; p.hue[i] += h * .3; p.hue[i + 1] += s * (s > 0 ? .008 : .01); p.hue[i + 2] += l * .0013; }
+  const T = k => (L[k] || 0) / 100;
+  p.tune = [0, T('tcon'), T('thi'), T('tsh'), T('twh'), T('tbl'), 0, 0, T('tsat'), 0, T('tex'), T('haze')]; p.vib = T('vib'); p.curve = L.curve || {};
+  p.tmi = [0, 0]; p.zone = [0, 0, 0];
+  for (const k in L.zones) {
+    const [h, s, l] = L.zones[k], a = h * Math.PI / 180, to = { sh: p.tsh, mid: p.tmi, hi: p.thi }[k];
+    to[0] += Math.cos(a) * s * .0011; to[1] += Math.sin(a) * s * .0011; p.zone[['sh', 'mid', 'hi'].indexOf(k)] = l * .0015;
+  }
   let r = 0, g = 0, b = 0;                                    // white balance gains, log scale
   if (fuji) {
     p.hi += L.hi * .2 - L.dr * .3; p.sh += L.sh * .2 - L.dr * .06;
@@ -274,5 +307,5 @@ function resolve(edit) {
   return p;
 }
 
-globalThis.Looks = { SIMS, CAMERAS, EXTRAS, LIGHT, TEMP, RECIPES, controlsFor, fullLook, simOf, resolve };
+globalThis.Looks = { SIMS, CAMERAS, EXTRAS, LIGHT, TEMP, TONE, HUES, RECIPES, controlsFor, fullLook, simOf, resolve, spline };
 })();

@@ -7,7 +7,7 @@ const VERT = `#version 300 es
 void main(){ vec2 p=vec2(gl_VertexID==1?3.:-1., gl_VertexID==2?3.:-1.); gl_Position=vec4(p,0.,1.); }`;
 
 const COMMON = `#version 300 es
-precision highp float; precision highp int;
+precision highp float; precision highp int; precision highp sampler2DArray;
 const vec3 LUMA=vec3(.2126,.7152,.0722);
 vec3 enc(vec3 c){ c=max(c,0.); return mix(12.92*c, 1.055*pow(c,vec3(1./2.4))-.055, step(.0031308,c)); }
 vec3 dec(vec3 c){ c=max(c,0.); return mix(c/12.92, pow((c+.055)/1.055,vec3(2.4)), step(.04045,c)); }
@@ -37,6 +37,8 @@ uniform int u_mode;
 uniform vec3 u_wb,u_filter; uniform float u_ev,u_ct,u_hi,u_sh,u_key,u_black,u_white,u_chan;
 uniform float u_sat,u_satSh,u_satHi,u_rot,u_cce,u_ccfx,u_mono,u_strength;
 uniform vec2 u_tsh,u_thi; uniform vec3 u_hue[8];
+uniform sampler2DArray u_layers; uniform int u_masks,u_show; uniform vec4 u_mg[8],u_mk[8],u_ma[24]; uniform float u_aspect;
+uniform vec4 u_tune[3]; uniform int u_tuned,u_curved; uniform float u_vib; uniform sampler2D u_curve; uniform vec2 u_tmi; uniform vec3 u_zone,u_fine;
 uniform float u_clar,u_sharp,u_vig,u_halo,u_glow,u_bloom,u_spread,u_grain,u_cells;
 out vec4 frag;
 
@@ -75,13 +77,49 @@ vec3 hueTable(float h){
   }
   return vec3(0.);
 }
+/* How much mask i covers a point. p: the photo coordinate, px: the photo's own colour there, linear. */
+float maskAt(int i,vec2 p,vec3 px){
+  vec4 g=u_mg[i], k=u_mk[i], s=textureLod(u_layers,vec3(p,float(i)),0.); float w=0.; vec2 q=p*vec2(1.,u_aspect);
+  if(k.x==1.){ vec2 d=q-g.xy; float a=cos(k.z), b=sin(k.z); w=1.-smoothstep(1.-k.w,1.,length(vec2(d.x*a+d.y*b,d.y*a-d.x*b)/g.zw)); }
+  else if(k.x==2.){ vec2 d=g.zw-g.xy; w=1.-smoothstep(0.,1.,dot(q-g.xy,d)/max(dot(d,d),1e-7)); }
+  else if(k.x==3.) w=1.-smoothstep(g.w*.45,g.w,length((toLab(px)-toLab(dec(g.xyz)))*vec3(.5,1.,1.)));
+  else if(k.x==4.){ float l=toLab(px).x; w=smoothstep(g.x-g.z,g.x,l)*(1.-smoothstep(g.y,g.y+g.z,l)); }
+  else if(k.x==5.) w=s.b;
+  w=clamp(w*s.g+s.r,0.,1.);
+  return k.y>.5?1.-w:w;
+}
+/* Exposure, tone, white balance, detail and saturation, for the whole photo or summed over masks.
+   A: exposure, contrast, highlights, shadows. B: whites, blacks, warmth, tint. C: saturation, clarity, texture, dehaze.
+   b is the blurred photo, which decides what counts as a shadow so detail inside it survives. fine: small detail. */
+void adjust(inout vec3 c,inout vec3 b,float fine,vec4 A,vec4 B,vec4 C){
+  if(C.w>0.){ float t=max(1.-.62*C.w*clamp(min(b.r,min(b.g,b.b))*1.15,0.,1.),.45); vec3 a=vec3(.92)*(1.-t); c=max((c-a)/t,0.); b=max((b-a)/t,0.); }
+  if(C.w<0.){ c=mix(c,vec3(.72),-C.w*.36); b=mix(b,vec3(.72),-C.w*.36); }
+  vec3 g=exp(vec3(.26*B.z+.09*B.w,-.18*B.w,-.36*B.z+.09*B.w)); g*=exp2(A.x)/dot(g,LUMA);
+  c*=g; b*=g;
+  float m=max(g.r,max(g.g,g.b)); const float k=.35;
+  if(m>1.){ float T=(m-k)/(1.-k); vec3 t=max((c-k)/(1.-k),0.); c=min(c,vec3(k))+(1.-k)*t*(1.+t/(T*T))/(1.+t); }
+  vec3 e=enc(c); float y=dot(e,LUMA), n=min(dot(enc(b),LUMA),1.);
+  if(C.y!=0.||C.z!=0.){
+    float d=y-n; d/=1.+3.*abs(d);
+    float add=d*C.y*(C.y>0.?.55*(1.-pow(abs(2.*min(y,1.)-1.),3.)):.45)+fine*C.z*(C.z>0.?1.3:.85);
+    e+=add; y+=add;
+  }
+  float t=clamp(mix(y,n,.5),0.,1.), r=1.-t;
+  float gain=1.+9.48*(t*t*r*A.z*(A.z>0.?.1:.2)+r*r*r*A.w*(A.w>0.?.2:.1))+B.x*.18*t*t;
+  e*=gain; e+=B.y*.11*r*r*r*r;
+  if(A.y!=0.){ y=clamp(dot(e,LUMA),1e-4,1.); const float p=.46; float s=exp2(A.y*.75), z=y<p?p*pow(y/p,s):1.-(1.-p)*pow((1.-y)/(1.-p),s); e*=mix(1.,z/y,.75); e+=(z-dot(e,LUMA)); }
+  c=dec(e);
+  if(C.x!=0.){ vec3 l=toLab(c); l.yz*=1.+C.x; c=max(fromLab(l),0.); }
+}
 /* Linear RGB in, display-encoded RGB out. */
-vec3 grade(vec3 c){
+vec3 grade(vec3 c,vec3 blur,float fine){
+  if(u_tuned==1) adjust(c,blur,fine,u_tune[0],u_tune[1],u_tune[2]);
   c*=u_wb*exp2(u_ev);
   /* Roll highlights off when gain pushes them past white. With no gain this is the identity. */
   float m=max(u_wb.r,max(u_wb.g,u_wb.b))*exp2(u_ev); const float k=.35;
   if(m>1.){ float T=(m-k)/(1.-k); vec3 t=max((c-k)/(1.-k),0.); c=min(c,vec3(k))+(1.-k)*t*(1.+t/(T*T))/(1.+t); }
-  if(u_mono>.5) c=vec3(dot(c,u_filter));
+  float own=0.;                                   /* the colour mixer can still lighten or darken each colour in black and white */
+  if(u_mono>.5){ vec3 l=toLab(c); own=smoothstep(.01,.09,length(l.yz))*hueTable(mod(degrees(atan(l.z,l.y))+360.,360.)).z*1.6; c=vec3(dot(c,u_filter)); }
   vec3 e=clamp(enc(c),0.,1.);
   float y=dot(e,LUMA);
   vec3 per=vec3(curve(e.r),curve(e.g),curve(e.b));
@@ -93,15 +131,20 @@ vec3 grade(vec3 c){
     vec3 t=hueTable(h); float on=smoothstep(.01,.09,C);
     float blue=smoothstep(205.,235.,h)*(1.-smoothstep(285.,315.,h)), deep=smoothstep(.07,.24,C);
     L+=on*t.z - deep*.075*(u_cce*(1.-blue)+u_ccfx*blue);
-    C*=u_sat*(1.+t.y)*(1.+deep*.06*(u_cce*(1.-blue)+u_ccfx*blue));
+    C*=1.+u_vib*(1.-smoothstep(.02,.2,C))*(u_vib>0.?1.-.6*smoothstep(20.,40.,h)*(1.-smoothstep(65.,95.,h)):1.);   /* vibrance: dull colours first, skin least */
+    C*=u_sat*max(1.+t.y,0.)*(1.+deep*.06*(u_cce*(1.-blue)+u_ccfx*blue));
     C*=mix(u_satSh,1.,smoothstep(.05,.4,L))*mix(1.,u_satHi,smoothstep(.7,1.,L));
     C=C<.2?C:.2+(C-.2)/(1.+(C-.2)*2.5);
     h=radians(h+on*t.x+u_rot);
     lab.yz=C*vec2(cos(h),sin(h));
-  } else lab.yz=vec2(0.);
+  } else { lab.yz=vec2(0.); L+=own; }
   lab.yz+=u_tsh*(1.-smoothstep(.05,.6,L))*smoothstep(0.,.12,L)+u_thi*smoothstep(.45,.95,L);
+  float low=1.-smoothstep(.2,.55,L), high=smoothstep(.5,.85,L), mid=smoothstep(.12,.42,L)*(1.-smoothstep(.62,.92,L));
+  lab.yz+=u_tmi*mid;
+  L+=(u_zone.x*low*smoothstep(-.02,.2,L)+u_zone.y*mid+u_zone.z*high*(1.-smoothstep(.85,1.02,L)*step(0.,u_zone.z)));
   lab.x=clamp(L,0.,1.);
   vec3 r=enc(fit(fromLab(lab)));
+  if(u_curved==1){ vec3 x=r*(255./256.)+.5/256.; r=vec3(textureLod(u_curve,vec2(x.r,.5),0.).r,textureLod(u_curve,vec2(x.g,.5),0.).g,textureLod(u_curve,vec2(x.b,.5),0.).b); }
   return u_black+(u_white-u_black)*r;
 }
 float hash(ivec2 p,uint s){
@@ -117,15 +160,22 @@ void main(){
   if(u_mode==1){                                  /* LUT lattice: n*n wide, n tall */
     float n=u_dims; vec2 q=floor(gl_FragCoord.xy);
     vec3 s=vec3(mod(q.x,n),q.y,floor(q.x/n))/(n-1.);
-    frag=vec4(mix(s,grade(dec(s)),u_strength),1.); return;
+    frag=vec4(mix(s,grade(dec(s),dec(s),0.),u_strength),1.); return;
   }
   vec2 fc=gl_FragCoord.xy; if(u_flipH>0.) fc.y=u_flipH-fc.y;
   vec2 o=(fc-u_off)/u_size;
   vec2 uv=(u_m*vec3(o,1.)).xy, gx=u_m[0].xy/u_size.x, gy=u_m[1].xy/u_size.y;   /* exact; dFdx is undefined at the photo's edges and drew a line there */
   if(o.x<0.||o.y<0.||o.x>1.||o.y>1.){ frag=vec4(0.); return; }
   vec3 c=textureGrad(u_src,uv,gx,gy).rgb;
-  vec3 orig=enc(c);
-  if(o.x<u_split){ frag=vec4(orig,1.); return; }
+  if(o.x<u_split){ frag=vec4(enc(c),1.); return; }
+  vec3 blur=dec(texture(u_soft,uv).rgb); float fine=0., shown=0.;
+  if(u_fine.x>0.) fine=dot(enc(c),LUMA)-dot(enc((textureLod(u_src,uv+u_fine.xy,u_fine.z).rgb+textureLod(u_src,uv-u_fine.xy,u_fine.z).rgb+textureLod(u_src,uv+u_fine.xy*vec2(1.,-1.),u_fine.z).rgb+textureLod(u_src,uv-u_fine.xy*vec2(1.,-1.),u_fine.z).rgb)*.25),LUMA);
+  if(u_masks>0){
+    vec4 A=vec4(0.),B=vec4(0.),C=vec4(0.); vec3 px=c;
+    for(int i=0;i<u_masks;i++){ float w=maskAt(i,uv,px); A+=w*u_ma[i*3]; B+=w*u_ma[i*3+1]; C+=w*u_ma[i*3+2]; if(i==u_show) shown=w; }
+    if(A!=vec4(0.)||B!=vec4(0.)||C!=vec4(0.)) adjust(c,blur,fine,A,B,clamp(C,-1.,1.));
+  }
+  vec3 orig=clamp(enc(c),0.,1.);
 
   vec3 e=orig;
   if(u_sharp!=0.){
@@ -134,7 +184,7 @@ void main(){
     e+= u_sharp>0. ? vec3(clamp(dot(d,LUMA)*u_sharp*.28,-.12,.12)) : d*u_sharp*.17;
   }
   if(u_clar!=0.){
-    float l=dot(e,LUMA), d=l-dot(texture(u_soft,uv).rgb,LUMA);
+    float l=dot(e,LUMA), d=l-dot(enc(blur),LUMA);
     if(u_clar>0.){ d=d/(1.+3.*abs(d)); e+=d*u_clar*.11*(1.-pow(abs(2.*l-1.),3.)); }
     else e+=d*u_clar*.055;
   }
@@ -151,7 +201,7 @@ void main(){
   }
   if(u_vig!=0.){ vec2 q=(o-.5)*2.; float r=dot(q,q)*.5; c*=exp2(-u_vig*4.*r*r); }
 
-  vec3 g=grade(c);
+  vec3 g=grade(c,blur,fine);
   if(u_grain>0.){
     vec2 q=o*u_size/max(u_size.x,u_size.y)*u_cells;
     float n=noise(q,7u)+.7*noise(mat2(.8,-.6,.6,.8)*q*1.9+17.3,23u);
@@ -159,6 +209,7 @@ void main(){
     g+=n*u_grain*fine*(.3+2.8*l*(1.-l));
   }
   g=mix(orig,g,u_strength);
+  if(u_show>=0) g=mix(g,vec3(1.,.15,.2)*(.35+.65*dot(g,LUMA)),shown*.62);
   g+=(hash(ivec2(fc),3u)-.5)/255.;                 /* dither, so skies don't band */
   frag=vec4(clamp(g,0.,1.),1.);
 }`;
@@ -209,7 +260,7 @@ class Engine {
   }
   setImage(bitmap) {
     const gl = this.gl, w = bitmap.width, h = bitmap.height;
-    if (this.img) for (const t of ['src', 'soft', 'mist', 'near', 'far']) gl.deleteTexture(this.img[t]);
+    if (this.img) for (const t of ['src', 'soft', 'mist', 'near', 'far', 'layers']) gl.deleteTexture(this.img[t]);
     const src = gl.createTexture();
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, src);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, bitmap);
@@ -220,7 +271,39 @@ class Engine {
       const k = edge / Math.max(w, h);
       return this.blurred(src, Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)), pick, sigma);
     };
-    this.img = { src, w, h, soft: blur(512, 1, 7), mist: blur(512, 2, 5), near: blur(512, 3, 5), far: blur(256, 3, 13) };
+    this.img = { src, w, h, soft: blur(512, 1, 7), mist: blur(512, 2, 5), near: blur(512, 3, 5), far: blur(256, 3, 13), layers: null, mask: Masks.size(w, h) };
+  }
+  /* The painted part of mask i: RGBA bytes at mask size, or just a [x, y, w, h] piece of it. */
+  setLayer(i, data, [x, y, w, h] = [0, 0, ...this.img.mask]) {
+    const gl = this.gl, [W, H] = this.img.mask;
+    gl.activeTexture(gl.TEXTURE5);
+    if (!this.img.layers) {
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.img.layers = gl.createTexture());
+      gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGBA8, W, H, Masks.MAX);
+      for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D_ARRAY, k, v);
+    } else gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.img.layers);
+    gl.pixelStorei(gl.UNPACK_ROW_LENGTH, W); gl.pixelStorei(gl.UNPACK_IMAGE_HEIGHT, H); gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, x); gl.pixelStorei(gl.UNPACK_SKIP_ROWS, y);
+    gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, x, y, i, w, h, 1, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    for (const k of [gl.UNPACK_ROW_LENGTH, gl.UNPACK_IMAGE_HEIGHT, gl.UNPACK_SKIP_PIXELS, gl.UNPACK_SKIP_ROWS]) gl.pixelStorei(k, 0);
+    gl.activeTexture(gl.TEXTURE0);
+  }
+  /* The untouched photo at mask size, for finding things and picking colours. */
+  original() {
+    const [w, h] = this.img.mask, plain = { cam: 'gr4', look: Looks.fullLook('gr4'), strength: 0, crop: { turn: 0, flip: false, angle: 0, x: 0, y: 0, w: 1, h: 1 } };
+    return { data: this.read(plain, [w, h], 0, 0, w, h, 2).data, w, h };
+  }
+  /* Tone curves as a 256-step table, kept until they change. */
+  curves(c) {
+    const gl = this.gl, key = JSON.stringify(c);
+    gl.activeTexture(gl.TEXTURE6);
+    if (!this.curveTex) { this.curveTex = this.texture(256, 1, gl.RGBA16F); }
+    gl.bindTexture(gl.TEXTURE_2D, this.curveTex);
+    if (key !== this.curveKey) {
+      const f = ['rgb', 'r', 'g', 'b'].map(k => Looks.spline(c[k])), d = new Float32Array(1024);
+      for (let i = 0; i < 256; i++) { const y = f[0](i / 255); d.set([f[1](y), f[2](y), f[3](y), 1], i * 4); }
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 1, gl.RGBA, gl.FLOAT, d); this.curveKey = key;
+    }
+    gl.activeTexture(gl.TEXTURE0);
   }
   blurred(src, w, h, pick, sigma) {
     const gl = this.gl, { p, u } = this.blur, a = this.texture(w, h), b = this.texture(w, h);
@@ -266,6 +349,16 @@ class Engine {
     gl.uniform2fv(u.u_tsh, P.tsh); gl.uniform2fv(u.u_thi, P.thi);
     for (const k of ['ev', 'ct', 'hi', 'sh', 'key', 'black', 'white', 'chan', 'sat', 'satSh', 'satHi', 'rot', 'cce', 'ccfx', 'mono', 'strength', 'clar', 'sharp', 'vig', 'halo', 'glow', 'bloom', 'spread', 'grain', 'cells'])
       gl.uniform1f(u['u_' + k], P[k]);
+    const t = P.tune; gl.uniform4fv(u.u_tune, t); gl.uniform1i(u.u_tuned, t.some(Boolean) ? 1 : 0); gl.uniform1f(u.u_vib, P.vib);
+    gl.uniform2fv(u.u_tmi, P.tmi); gl.uniform3fv(u.u_zone, P.zone);
+    this.curves(P.curve); gl.uniform1i(u.u_curve, 6); gl.uniform1i(u.u_curved, Object.keys(P.curve).length ? 1 : 0);
+    const list = this.img && this.img.layers && edit.masks || [], M = Masks.pack(list, this.img ? this.img.h / this.img.w : 1);
+    gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.img && this.img.layers); gl.activeTexture(gl.TEXTURE0);
+    gl.uniform1i(u.u_layers, 5); gl.uniform1i(u.u_masks, M.n); gl.uniform1i(u.u_show, -1); gl.uniform4fv(u.u_mg, M.g); gl.uniform4fv(u.u_mk, M.k); gl.uniform4fv(u.u_ma, M.a);
+    if (this.img) {
+      const { w, h } = this.img, long = Math.max(w, h), detail = t[10] || list.some(m => m.on && m.adj.tex);
+      gl.uniform1f(u.u_aspect, h / w); gl.uniform3f(u.u_fine, detail ? .8 / 1400 * long / w : 0, .8 / 1400 * long / h, Math.max(0, Math.log2(long / 1400)));
+    }
     if (this.img) gl.uniformMatrix3fv(u.u_m, false, this.matrix(edit.crop, whole));
     return u;
   }
@@ -275,12 +368,13 @@ class Engine {
     gl.uniform1f(u.u_flipH, flipH); gl.uniform1f(u.u_split, split);
   }
   /* Draw to the visible canvas. off/size place the photo, in device pixels from the top left. */
-  draw(edit, { off, size, split = -1, whole = false }) {
+  draw(edit, { off, size, split = -1, whole = false, show = -1 }) {
     const gl = this.gl, { width, height } = this.canvas;
     this.target(null, width, height);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
     if (!this.img) return;
-    this.place(this.uniforms(edit, whole), edit, whole, off, size, height, split);
+    const u = this.uniforms(edit, whole);
+    this.place(u, edit, whole, off, size, height, split); gl.uniform1i(u.u_show, show);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
   /* Render a w×h window of the finished photo, scaled to `size`, and read it back. */
@@ -309,6 +403,7 @@ class Engine {
     const gl = this.gl, f = this.floats, tex = this.texture(n * n, n, f ? gl.RGBA32F : gl.RGBA8, gl.NEAREST);
     const u = this.uniforms(edit, false);
     gl.uniform1i(u.u_mode, 1); gl.uniform1f(u.u_dims, n);
+    const t = Float32Array.from(Looks.resolve(edit).tune); t[11] = 0; gl.uniform4fv(u.u_tune, t);   // dehaze depends on the photo
     this.target(tex, n * n, n); gl.drawArrays(gl.TRIANGLES, 0, 3);
     const px = f ? new Float32Array(n ** 3 * 4) : new Uint8Array(n ** 3 * 4);
     gl.readPixels(0, 0, n * n, n, gl.RGBA, f ? gl.FLOAT : gl.UNSIGNED_BYTE, px);

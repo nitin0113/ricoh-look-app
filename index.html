@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Ricoh look photo editor</title>
-<meta name="claude:search" content="A photo editor that colour grades pictures with Ricoh GR IV and Fujifilm X100V recipes. Open photos, pick a film look, adjust it with the camera's own menu settings, add bloom, soft glow, halation and grain, crop, frame and save. Dark iPhone and iPad style interface with the photo in the centre, round dials and a ruler to drag. Also: film simulation, LUT maker, preset editor.">
+<meta name="claude:search" content="A photo editor that colour grades pictures with Ricoh GR IV and Fujifilm X100V recipes. Open photos, pick a film look, adjust it with the camera's own menu settings, mask the subject, the sky or any area and change only that, mix and grade colours, bend curves, add bloom, soft glow, halation and grain, crop, frame and save. Dark iPhone and iPad style interface with the photo in the centre, round dials and a ruler to drag. Also: film simulation, LUT maker, preset editor.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#000000">
 <meta name="description" content="Grade photos with Ricoh GR IV and Fujifilm X100V recipes, in the browser.">
@@ -37,6 +37,9 @@
   <canvas id="view"></canvas>
   <div id="divider" hidden><i></i></div>
   <div id="cropper" hidden></div>
+  <div id="masker" hidden></div>
+  <div id="ring" hidden></div>
+  <div id="tools" role="group" aria-label="Mask tools" hidden></div>
   <p id="hint"></p>
   <div id="zoom">
     <button id="fit" type="button" aria-pressed="true">Fit</button><button id="full" type="button" aria-pressed="false">100%</button>
@@ -52,10 +55,12 @@
 <nav id="tabs" aria-label="Tools"></nav>
 
 <dialog id="exporter" class="sheet" tabindex="-1" aria-label="Export"></dialog>
-<dialog id="menu" tabindex="-1" aria-label="Recipe actions"></dialog>
+<dialog id="menu" tabindex="-1" aria-label="Actions"></dialog>
 <dialog id="alert" tabindex="-1"></dialog>
 
 <script src="js/looks.js"></script>
+<script src="js/masks.js"></script>
+<script src="js/find.js"></script>
 <script src="js/engine.js"></script>
 <script src="js/exif.js"></script>
 <script src="js/sample.js"></script>
