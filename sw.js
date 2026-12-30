@@ -1,7 +1,7 @@
 /* Keeps a copy of the whole app on the device, so it opens without a connection.
    tools/build-site.sh replaces "dev" with the commit being published. A new value makes browsers fetch
    every file again in the background, and app.js then switches to it. */
-const VERSION = 'c55c21d', CACHE = 'ricoh-look-' + VERSION;
+const VERSION = '1e8b21f', CACHE = 'ricoh-look-' + VERSION;
 const FILES = [
   'index.html', 'style.css', 'manifest.webmanifest',
   'js/looks.js', 'js/engine.js', 'js/exif.js', 'js/sample.js', 'js/app.js',
