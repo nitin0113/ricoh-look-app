@@ -383,7 +383,7 @@ class Engine {
     const t = P.tune; gl.uniform4fv(u.u_tune, t); gl.uniform1i(u.u_tuned, t.some(Boolean) ? 1 : 0); gl.uniform1f(u.u_vib, P.vib);
     gl.uniform2fv(u.u_tmi, P.tmi); gl.uniform3fv(u.u_zone, P.zone);
     this.curves(P.curve); gl.uniform1i(u.u_curve, 6); gl.uniform1i(u.u_curved, Object.keys(P.curve).length ? 1 : 0);
-    const list = this.img && this.img.layers && edit.masks || [], M = Masks.pack(list, this.img ? this.img.h / this.img.w : 1);
+    const list = this.img && this.img.layers && edit.masks || [], M = Masks.pack(list, this.img ? this.img.h / this.img.w : 1, edit.strength / 100);
     gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.img && this.img.layers); gl.activeTexture(gl.TEXTURE0);
     gl.uniform1i(u.u_layers, 5); gl.uniform1i(u.u_masks, M.n); gl.uniform1i(u.u_show, -1); gl.uniform4fv(u.u_mg, M.g); gl.uniform4fv(u.u_mk, M.k); gl.uniform4fv(u.u_ma, M.a);
     if (this.img) {

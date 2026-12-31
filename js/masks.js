@@ -22,6 +22,10 @@ const TYPES = {
 };
 let next = Date.now();
 const make = (type, given = {}) => ({ id: next++, type, on: true, inv: false, ...(TYPES[type].make ? TYPES[type].make() : {}), ...given, strokes: [], adj: Object.fromEntries(ADJ.map(a => [a.id, 0])) });
+/* Masks that come with a look: found again on every photo, and replaced along with the look. */
+const auto = (list = []) => list.map(({ type, inv = false, adj }) => { const m = make(type, { auto: true }); m.inv = inv; Object.assign(m.adj, adj); return m; });
+/* For any look: lift the subject, let the rest fall back. */
+const STANDOUT = [{ type: 'subject', adj: { ev: .25, con: 12, clar: 14, sat: 6 } }, { type: 'subject', inv: true, adj: { ev: -.3, con: -6, sat: -14, clar: -10 } }];
 const size = (w, h) => { const k = Math.min(1, LONG / Math.max(w, h)); return [Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))]; };
 
 /* ---------- Painting ----------
@@ -61,15 +65,15 @@ function build(m, w, h, found) {
 }
 
 /* ---------- Numbers for the shader ---------- */
-function pack(list, aspect) {                             // aspect: photo height over width
+function pack(list, aspect, strength = 1) {               // aspect: photo height over width. strength: of the look, for masks that came with it
   const n = Math.min(MAX, list.length), g = new Float32Array(MAX * 4), k = new Float32Array(MAX * 4), a = new Float32Array(MAX * 12);
   list.slice(0, MAX).forEach((m, i) => {
     const t = TYPES[m.type], set = { radial: () => [m.x, m.y * aspect, Math.max(.002, m.rx), Math.max(.002, m.ry)], linear: () => [m.x, m.y * aspect, m.X, m.Y * aspect], color: () => m.c ? [...m.c, .012 + m.soft * .0024] : [0, 0, 0, 0], light: () => [m.lo / 100, m.hi / 100, Math.max(.004, m.soft * .003), 0] }[m.type];
     if (set) g.set(set(), i * 4);
     k.set([m.type === 'color' && !m.c ? 0 : t.code, m.inv ? 1 : 0, m.type === 'radial' ? m.a * Math.PI / 180 : 0, m.type === 'radial' ? Math.max(.01, m.soft / 100) : 0], i * 4);
-    if (m.on) ADJ.forEach((c, j) => a[i * 12 + j] = c.id === 'ev' ? m.adj.ev : m.adj[c.id] / 100);
+    if (m.on) ADJ.forEach((c, j) => a[i * 12 + j] = (c.id === 'ev' ? m.adj.ev : m.adj[c.id] / 100) * (m.auto ? strength : 1));
   });
   return { n, g, k, a };
 }
-globalThis.Masks = { MAX, ADJ, TYPES, make, size, build, cover, mix, pack };
+globalThis.Masks = { MAX, ADJ, TYPES, STANDOUT, make, auto, size, build, cover, mix, pack };
 })();

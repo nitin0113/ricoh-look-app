@@ -149,13 +149,16 @@ const NESTED = ['mix', 'zones', 'curve'];
 
 /* ---------- Recipes ----------
    Settings are as published at `src`. wb is the white balance the recipe asks for in camera;
-   a finished photo is already balanced, so `temp` stands in for the preset's leftover warmth. */
+   a finished photo is already balanced, so `temp` stands in for the preset's leftover warmth.
+   masks: parts the look finds and edits on their own: { type: 'subject' or 'sky', inv, adj }. */
 const fxw = 'https://fujixweekly.com/', rr = 'https://ricohrecipes.com/', ig = 'https://www.instagram.com/p/';
 const th = 'https://www.threads.com/@oterucoffeee/post/Dhir9DTmUIj';
 const matched = 'The author hasn’t published any settings. This look was matched to the photos in the post by eye and by measuring them.';
 const danny = 'https://www.instagram.com/reel/Dgj89Wlojdu/';
 const shado = 'https://www.instagram.com/reel/DfYKXZ0goHd/';
 const cards = 'The settings are from the creator’s own card. The finish, with its light and depth, was matched to their sample photos.';
+const published = 'The settings are as published. The finish was matched to sample photos.';
+const mist = 'The settings are the creator’s own, and the finish was matched to their photos. They shot with a 1/4 Black Mist filter; bloom and soft glow stand in for it.';
 const RECIPES = [
   { id: 'rai', cam: 'gr4', name: 'Räi Ricoh', by: 'rai.ricoh', src: ig + 'Dge6OXlGIcd/', wb: 'Auto',
     look: { sim: 'positive', sat: 3, hue: 2, key: 1, con: 2, hi: 0, sh: 2, wx: 2, wy: 2, ev: .3 } },
@@ -172,6 +175,25 @@ const RECIPES = [
     note: 'Shot with a 1/4 mist filter on the lens. Bloom and soft glow here stand in for it. The settings are the creator’s own, and the finish was matched to the photos in the post.',
     look: { sim: 'positive', sat: -2, hue: 1, con: -2, hi: -1, sh: -1, sharp: -1, clarity: -1, temp: 20, depth: 4, glow: 3, bloom: 4,
       fit: { sim: 'positive', ct: .1, hi: .05, black: .014, sat: -.05, tsh: [-.005, .009], thi: [-.003, .006], hue: { red: [-2, .04, .05], orange: [-8, -.1, .02], yellow: [-3, -.08, .01], green: [-3, .02, .02], cyan: [-6, -.1, .03], blue: [-6, -.3, .03], purple: [24, -.3, .02], magenta: [26, .02, .04] } } } },
+  { id: 'onset', cam: 'gr4', name: 'On Set', by: 'sosaintnick', src: 'https://www.instagram.com/reel/DekAN9zRd6X/', note: matched + ' It finds the subject, the background and the sky, and edits each one separately. You can change them under Masks.',
+    look: { sim: 'positive', sat: -2, con: 2, hi: -1, sh: 2, sharp: 1, ev: .1, temp: -8, depth: 4,
+      fit: { sim: 'positive', ct: .02, sh: -.04, black: .008, tsh: [.004, -.002], thi: [-.001, .005], hue: { red: [-2, .04, -.03], orange: [2, .1, -.01], yellow: [-1, -.06, -.01], green: [0, .02, 0], cyan: [8, .14, 0], blue: [2, -.28, .08] } } },
+    masks: [{ type: 'subject', adj: { ev: .15, con: 10, clar: 10 } }, { type: 'subject', inv: true, adj: { ev: -.12, sat: -10 } }, { type: 'sky', adj: { ev: .1, hi: -10, sat: -20 } }] },
+  { id: 'lauren', cam: 'gr4', name: 'Lauren’s Vibrant', by: 'laurenthelolife', src: ig + 'DfGfrHkEzZ3/', note: matched,
+    look: { sim: 'positive', sat: 2, con: 2, sh: 1, sharp: 1, ev: -.1, depth: 4,
+      fit: { sim: 'positive', ct: .03, tsh: [.005, .002], thi: [.002, 0], hue: { red: [0, .05, 0], orange: [0, .08, 0], yellow: [6, .18, .02], green: [6, .08, 0], cyan: [6, .32, 0], blue: [4, .26, -.02], purple: [0, .1, 0] } } } },
+  { id: 'tom', cam: 'gr4', name: 'Tom’s Soft Film', by: 'tomtakesshots', src: ig + 'DfGfrHkEzZ3/', note: matched,
+    look: { sim: 'positive', sat: -1, con: 1, hi: -2, clarity: -3, sharp: -1, depth: 4, glow: 3, bloom: 2,
+      fit: { sim: 'positive', ct: .08, sh: -.1, black: .02, sat: .06, tsh: [.006, .005], thi: [.002, .002], hue: { red: [0, .05, 0], orange: [0, .06, 0], yellow: [4, .06, 0], green: [4, .06, .01], cyan: [2, .24, .05], blue: [2, .18, .04], purple: [0, .2, .02], magenta: [0, .14, .01] } } } },
+  { id: 'reggieneg', cam: 'gr4', name: 'Reggie’s Negative', by: 'Reggie Ballesteros', src: rr + 'the-analog-collection/', wb: 'Auto', note: published,
+    look: { sim: 'negative', sat: 2, con: 3, hi: -4, sh: -1, sharp: 1, sc: 2, wx: 6, ev: -.1, depth: 4,
+      fit: { sim: 'negative', ct: .1, hi: .2, sh: .5, black: -.02, sat: .12, tsh: [.01, -.002], thi: [0, -.002], hue: { red: [2, .14, -.01], orange: [2, .16, 0], yellow: [2, .08, 0], green: [-2, -.02, -.02], cyan: [4, .08, -.02], blue: [8, .2, -.04] } } } },
+  { id: 'neg86', cam: 'gr4', name: '1986 Negative', by: 'Oliver Chen', src: rr + 'the-adventure-collection/', wb: '6700K', note: published,
+    look: { sim: 'negative', sat: 4, hue: -2, key: -1, con: 2, hi: 2, sh: -3, sharp: -1, clarity: -2, wx: -10, wy: 8, ev: -.05, temp: 60, depth: 4,
+      fit: { sim: 'negative', ct: .16, hi: -.4, sh: .7, black: -.015, white: -.02, sat: .06, tsh: [.004, .008], thi: [.001, .008], hue: { red: [4, .14, -.02], orange: [4, .16, 0], yellow: [2, .12, 0], green: [-4, .06, -.02], cyan: [2, 0, -.03], blue: [-10, .02, -.03] } } } },
+  { id: 'bwfilm', cam: 'gr4', name: 'B&W Film', by: 'Ricoh Recipes', src: rr + 'the-analog-collection/', wb: 'Cloudy', note: published,
+    look: { sim: 'hardmono', key: 1, con: 4, hi: 2, sh: 3, clarity: -2, grain: 2, sc: 1, wx: 10, wy: 10, ev: -.25, depth: 4,
+      fit: { sim: 'hardmono', ct: -.18, hi: -.4, sh: -.5 } } },
   { id: 'kodakchrome', cam: 'gr4', name: 'Kodak Chrome', by: 'Ricoh Recipes', src: rr + 'the-street-collection/', wb: 'Daylight',
     look: { sim: 'positive', sat: 3, hue: -1, key: -2, con: -2, hi: 2, sh: -4, sharp: 1, clarity: 2, sc: 1, wx: 10, wy: 4, ev: 2 / 3 } },
   { id: 'travelog', cam: 'gr4', name: 'Travelog', by: 'Ricoh Recipes', src: rr + 'the-starter-collection/', wb: 'Cloudy',
@@ -228,6 +250,15 @@ const RECIPES = [
   { id: 'dreamcars', cam: 'x100v', name: 'Dream Cars Astia', by: 'shadovisuals', src: shado, wb: '5700K', note: cards,
     look: { sim: 'astia', dr: 1, cce: 1, wx: -1, wy: 1, hi: 1, sh: 2, color: 4, sharp: 2, clarity: 2, ev: -.1, temp: 8, depth: 4,
       fit: { sim: 'astia', ct: .1, sh: -.15, sat: -.1, tsh: [-.003, -.002], thi: [-.002, .004], hue: { red: [0, .06, -.01], green: [-6, -.24, -.02], cyan: [2, -.22, -.03], blue: [-10, -.34, -.06], purple: [-6, -.3, 0] } } } },
+  { id: 'amalfi', cam: 'x100v', name: 'Amalfi Classic', by: 'bennyloader_', src: ig + 'DbFlbKaE8En/', wb: 'Auto', note: mist,
+    look: { sim: 'chrome', dr: 2, grain: 1, cce: 2, ccfx: 2, wx: 4, wy: -5, hi: -2, sh: 1, color: 4, sharp: -2, clarity: -2, ev: -.2, temp: 12, depth: 4, glow: 2, bloom: 3,
+      fit: { sim: 'chrome', ct: .26, hi: .3, key: -.08, black: .014, white: -.03, sat: .14, tsh: [.008, .012], thi: [.002, .007], hue: { red: [9, .24, .01], orange: [0, .14, 0], yellow: [-4, .06, 0], green: [-10, 0, -.01], cyan: [2, -.2, .02], blue: [-4, -.12, .04] } } } },
+  { id: 'post', cam: 'x100v', name: 'Vintage Postcards', by: 'shadesofgrainy', src: ig + 'DYKe1AxiAxY/', wb: 'Auto', note: mist,
+    look: { sim: 'chrome', dr: 2, grain: 1, wx: 5, wy: -8, hi: -1, sh: -1, color: -1, sharp: -2, clarity: -3, ev: -.3, temp: 14, depth: 4, glow: 2, bloom: 3,
+      fit: { sim: 'chrome', ct: .32, hi: .25, sh: .15, key: -.1, black: .012, sat: .2, tsh: [.003, .012], thi: [-.004, .008], hue: { red: [-6, .18, -.01], orange: [2, .14, 0], yellow: [-2, .08, 0], green: [-10, -.08, -.03], cyan: [2, 0, -.02], blue: [-26, 0, -.02] } } } },
+  { id: 'anime', cam: 'x100v', name: 'Anime', by: 'dianetraan', src: ig + 'DUYtVyyD055/', wb: '6100K', note: cards,
+    look: { sim: 'chrome', dr: 2, cce: 2, hi: -2, sh: -2, color: 4, sharp: -2, temp: 18, depth: 4, glow: 1,
+      fit: { sim: 'chrome', ct: .24, hi: .35, sh: .3, black: .012, sat: .1, tsh: [.003, .012], thi: [-.002, .008], hue: { red: [4, .14, 0], orange: [0, .18, .01], yellow: [2, .18, .01], green: [-4, .14, .01], cyan: [2, -.04, .03], blue: [-12, -.04, .04] } } } },
   { id: 'summerchrome', cam: 'x100v', name: 'Summer Chrome', by: 'osanbilgi', src: ig + 'DgsjGq1CCTC/', wb: 'Auto',
     look: { sim: 'chrome', dr: 2, grain: 2, gsize: 1, cce: 2, wx: 5, wy: -6, hi: -2, sh: -2, color: 4, clarity: -4, ev: -.5, temp: -36, fit: { sim: 'chrome', ct: .08, sh: .14, white: -.01, sat: .13, clar: 2, tsh: [.002, .001], hue: { orange: [-2.4, .03, 0], yellow: [-1.9, .06, 0], blue: [-6, .02, 0] } } } },
   { id: 'cubanneg', cam: 'x100v', name: 'Classic Cuban Neg.', by: 'osanbilgi', src: ig + 'DgsjGq1CCTC/', wb: 'Auto',
@@ -266,6 +297,12 @@ const RECIPES = [
   { id: 'tealsun', cam: 'edit', name: 'Teal Sunset', by: 'austinjrupp', src: 'https://www.instagram.com/reel/DePWacLsVrh/',
     note: 'Based on the before and after in the reel. The author also brightens the sky and the subject by hand, which one look can’t do.',
     look: { sim: 'tealsun', ev: -.7, wy: 4, temp: -6 } },
+  { id: 'fujis', cam: 'edit', name: 'Fuji-Inspired', by: 'timavisual', src: ig + 'DeWQ8x8jK9f/', note: 'Uses the Lightroom sliders shown in the post, eased for photos that are already finished; the author starts from a dark RAW file. The film profile underneath was matched by eye.',
+    look: { sim: 'natural', clarity: -1, grain: 2, temp: 44, ev: -.2, depth: 4, tcon: 35, thi: -60, tsh: 25, twh: -45, tbl: 5, tex: 2, mix: { red: [0, 0, 33], orange: [0, 40, 31], yellow: [0, 30, 32], blue: [0, -16, 0], purple: [0, -4, 0], magenta: [0, -4, 0] },
+      fit: { sim: 'natural', ct: .2, sh: .2, white: -.03, sat: .06, tsh: [-.006, -.004], thi: [.014, .018], hue: { red: [5, .1, -.03], orange: [2, -.02, -.03], yellow: [-6, -.06, -.03], green: [-6, -.04, -.03], cyan: [0, 0, -.05], blue: [-28, -.02, -.08], purple: [10, 0, 0] } } } },
+  { id: 'vinla', cam: 'edit', name: 'Vintage LA', by: 'onhelo_visual', src: ig + 'DKe25htCn3V/', note: 'Matched to the finished frame in the author’s DaVinci Resolve breakdown, with its teal sky and halation.',
+    look: { sim: 'natural', ev: -.1, temp: 14, depth: 4, halo: 3, bloom: 2, grain: 1,
+      fit: { sim: 'natural', ct: .26, hi: .1, sh: .15, black: .012, white: -.03, sat: .06, tsh: [-.004, -.002], thi: [.004, .018], hue: { red: [-2, .12, -.02], orange: [-3, .2, .01], yellow: [-14, 0, 0], green: [-18, -.3, -.04], cyan: [-2, .04, -.03], blue: [-34, -.02, -.05], purple: [-40, -.3, 0] } } } },
 ];
 
 /* ---------- Edits ---------- */

@@ -127,7 +127,7 @@ function preview(edit, into) {
   const g = into.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(scratch, 0, 0, into.width, into.height);
 }
 let photoTimer;
-function photoThumb() { clearTimeout(photoTimer); photoTimer = setTimeout(() => { if (live()) { syncMasks(); preview(cur.edit, cur.thumb); cur.graded = true; } }, 200); }
+function photoThumb() { clearTimeout(photoTimer); photoTimer = setTimeout(() => { if (live()) { syncMasks(); preview(cur.edit, cur.thumb); cur.graded = true; matchCards(); } }, 200); }
 function buildStrip() {
   const s = $('#strip'); s.hidden = photos.length < 2;
   s.replaceChildren(...photos.map(p => {
@@ -208,8 +208,31 @@ function histogram() {
 let cards = [], thumbRun = 0;
 const simRecipes = c => Object.entries(SIMS[c]).filter(([, s]) => !s.own).map(([id, s]) => ({ id: 'sim:' + id, cam: c, name: s.name, look: { sim: id } }));
 function applyRecipe(r) {
-  const e = cur.edit; e.cam = r.cam; e.recipe = r.id; e.look = fullLook(r.cam, copy(r.look)); e.strength = 100;
+  const e = cur.edit; e.masks = masksWith(r); e.cam = r.cam; e.recipe = r.id; e.look = fullLook(r.cam, copy(r.look)); e.strength = 100;
   commit(); buildPanel(); draw(); buildStrength();
+  if (r.masks) findFor(cur, r);
+}
+/* Your own masks stay when the look changes. Those that came with the last look make way for the new one's. */
+function masksWith(r) {
+  const own = cur.edit.masks.filter(m => !m.auto), has = own.map(m => m.type);
+  return [...own, ...Masks.auto((r.masks || []).filter(m => !has.includes(m.type)))].slice(0, Masks.MAX);
+}
+/* Say what's happening while a look finds the parts of the photo it edits on their own. */
+async function findFor(p, r) {
+  const kinds = [...new Set(r.masks.map(m => m.type))].filter(k => p.found?.[k] === undefined); if (!kinds.length) return;
+  toast('Finding the subject…', 0);
+  try { for (const k of kinds) await locate(p, k); if (cur === p) toast('', 1); }
+  catch (err) { console.warn(err); if (cur === p) toast('Couldn’t find the subject, so this look covers the whole photo evenly.', 5000); }
+  if (cur === p) { draw(); photoThumb(); }
+}
+/* Looks that edit the subject on its own need it found before their cards can be right. */
+let earlyTimer;
+function findEarly(p) {
+  const kinds = [...new Set(cards.flatMap(c => c.r.masks || []).map(m => m.type))].filter(k => p.found?.[k] === undefined && !p.finding?.[k]); if (!kinds.length) return;
+  clearTimeout(earlyTimer); earlyTimer = setTimeout(async () => {
+    try { for (const k of kinds) if (cur === p && live() && engine.img.photo === p) await locate(p, k); } catch { return; }   // tapping the look tries again and says why
+    if (cur === p) matchCards();
+  }, 700);
 }
 function buildLooks() {
   const tabsFor = [['gr4', 'GR IV'], ['x100v', 'X100V'], ['g7x', 'G7 X'], ['edit', 'Edits'], ['saved', 'Saved']];
@@ -229,14 +252,22 @@ function buildLooks() {
   markCards(); buildStrength();
 }
 const isSelected = (r, e) => r.id === e.recipe;
+/* A card shows what tapping it gives you. The one in use shows your photo as it is now, changes and all. */
+const asTapped = r => ({ cam: r.cam, look: fullLook(r.cam, r.look), strength: 100, crop: cur.edit.crop, masks: masksWith(r).filter(m => !m.auto || cur.found?.[m.type]) });
+const cardEdit = r => isSelected(r, cur.edit) ? cur.edit : asTapped(r);
+const plain = ms => ms.map(({ id, ...m }) => m);         // masks made for a card get new ids each time
+const stamp = r => { const { cam, look, strength, crop, masks } = cardEdit(r); return JSON.stringify([cam, look, strength, crop, plain(masks), masks.map(m => !!cur.found?.[m.type])]); };
+/* Redraw the cards that no longer match: after a crop, a mask, an undo or a changed setting. */
+function matchCards() { const old = cards.filter(c => c.shown !== stamp(c.r)); if (old.length) thumbs(old); }
 function markCards() { if (cur) for (const { r, b } of cards) pressed(b, isSelected(r, cur.edit)); }
-function thumbs() {
-  const run = ++thumbRun, todo = [...cards], crop = cur.edit.crop, dpr = Math.min(3, devicePixelRatio || 1);
+function thumbs(some = cards) {
+  const run = ++thumbRun, p = cur, todo = some === cards ? [...cards] : [...new Set([...some, ...cards.filter(c => !c.shown)])], dpr = Math.min(3, devicePixelRatio || 1);
   const [w, h] = (narrow.matches ? [76, 76] : [160, 120]).map(v => Math.round(v * dpr));   // card shapes in style.css
   const next = () => {
     if (run !== thumbRun || !live()) return;
-    for (let i = 0; i < 4 && todo.length; i++) { const { r, c } = todo.shift(); if (c.width !== w || c.height !== h) { c.width = w; c.height = h; } preview({ cam: r.cam, look: fullLook(r.cam, r.look), strength: 100, crop, masks: cur.edit.masks }, c); }
-    if (todo.length) requestAnimationFrame(next);
+    for (let i = 0; i < 4 && todo.length; i++) { const card = todo.shift(), { r, c } = card; if (c.width !== w || c.height !== h) { c.width = w; c.height = h; } const e = cardEdit(r); syncMasks(e.masks); preview(e, c); card.shown = stamp(r); }
+    syncMasks();
+    if (todo.length) requestAnimationFrame(next); else findEarly(p);
   };
   requestAnimationFrame(next);
 }
@@ -414,6 +445,8 @@ async function saveRecipe() {
   const n = await ask({ title: 'Save as recipe', text: 'It’s kept in this browser, under Saved.', ok: 'Save', field: 'Recipe name' });
   if (!n) return;
   const e = cur.edit, rec = { id: 'my:' + Date.now(), cam: e.cam, name: n, look: copy(e.look) };
+  const found = e.masks.filter(m => m.on && Masks.TYPES[m.type].code === 5 && !m.strokes.length);   // a found subject or sky is part of the look
+  if (found.length) { rec.masks = found.map(({ type, inv, adj }) => copy({ type, inv, adj })); for (const m of found) m.auto = true; }
   saved.unshift(rec); e.recipe = rec.id; const ok = storeSaved(); commit(); cam = 'saved'; buildLooks(); buildPanel(); thumbs();
   toast(ok ? `Saved “${n}”` : `“${n}” is here until you close the page. This browser blocks storage.`);
 }
@@ -465,6 +498,7 @@ async function copySettings() {
   for (const k in L.mix) lines.push(`Colour mixer, ${k} (editor only): hue ${sign(L.mix[k][0])}, saturation ${sign(L.mix[k][1])}, brightness ${sign(L.mix[k][2])}`);
   for (const [k, n] of ZONES) if (L.zones[k]) lines.push(`Grading, ${n.toLowerCase()} (editor only): hue ${L.zones[k][0]}°, strength ${L.zones[k][1]}, brightness ${sign(L.zones[k][2])}`);
   for (const k in L.curve) lines.push(`Curve, ${k.toUpperCase()} (editor only): ${L.curve[k].map(p => p.join('/')).join(' ')}`);
+  for (const m of e.masks) if (m.on && Masks.ADJ.some(c => m.adj[c.id])) lines.push(`${nameOf(m)} mask (editor only): ` + Masks.ADJ.filter(c => m.adj[c.id]).map(c => `${c.label.toLowerCase()} ${c.fmt ? fmtEv(m.adj[c.id]) : sign(m.adj[c.id])}`).join(', '));
   try { await navigator.clipboard.writeText(lines.join('\n')); toast('Settings copied.'); } catch { toast('This browser blocked the clipboard.'); }
 }
 function simSelect() {
@@ -600,14 +634,15 @@ const brush = { size: 35, soft: 60 };
 const BRUSH = [pct('size', 'Size', 1, { def: 35, show: String }), pct('soft', 'Softness', 0, { def: 60, show: String })];
 const picked = () => cur.edit.masks.find(m => m.id === cur.mask) || cur.edit.masks.at(-1);
 const icon = d => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
-const nameOf = m => { const same = cur.edit.masks.filter(o => o.type === m.type), n = Masks.TYPES[m.type].name; return same.length > 1 ? `${n} ${same.indexOf(m) + 1}` : n; };
+const nameOf = m => { const back = o => o.type === 'subject' && o.inv, same = cur.edit.masks.filter(o => o.type === m.type && back(o) === back(m)), n = back(m) ? 'Background' : Masks.TYPES[m.type].name; return same.length > 1 ? `${n} ${same.indexOf(m) + 1}` : n; };
 /* Bring the painted layers on the graphics chip up to date, and look for a subject or sky that isn't found yet. */
-function syncMasks() {
-  const list = cur.edit.masks, img = engine.img; if (!list.length) return;
+function syncMasks(list = cur.edit.masks) {
+  const img = engine.img; if (!list.length) return;
   const kept = img.kept ||= [], [w, h] = img.mask;
   list.slice(0, Masks.MAX).forEach((m, i) => {
-    const auto = Masks.TYPES[m.type].code === 5, found = auto ? cur.found?.[m.type] : null, k = kept[i];
-    if (auto && found === undefined && img.photo === cur) locate(cur, m.type).then(() => draw(), () => {});
+    const auto = Masks.TYPES[m.type].code === 5, map = auto ? cur.found?.[m.type] : null, k = kept[i];
+    if (auto && map === undefined && img.photo === cur) locate(cur, m.type).then(() => draw(), () => {});
+    const found = map || (m.auto && m.inv ? img.full ||= new Uint8Array(w * h).fill(255) : map);   // no subject: nothing counts as background either
     if (k && k.found === found && k.n === m.strokes.length && (k.strokes === m.strokes || JSON.stringify(k.strokes) === JSON.stringify(m.strokes))) { k.strokes = m.strokes; return; }
     const data = Masks.build(m, w, h, found); engine.setLayer(i, data); kept[i] = { found, strokes: m.strokes, n: m.strokes.length, data };
   });
@@ -617,17 +652,19 @@ function locate(p, kind) {
   p.finding ||= {}; p.found ||= {};
   return p.finding[kind] ||= Find.find(kind, engine.original()).then(map => p.found[kind] = map, err => { setTimeout(() => delete p.finding[kind], 4000); throw err; });
 }
+/* Find something because it was asked for, saying so if it isn't there. */
+async function seek(p, type) {
+  toast(type === 'sky' ? 'Finding the sky…' : 'Finding the subject…', 0);
+  let map; try { map = await locate(p, type); }
+  catch (err) { console.warn(err); toast(err.message === 'offline' ? 'Couldn’t load the finder. Check your connection and try again.' : 'This browser can’t do that. Use Radial or Brush instead.', 5000); return null; }
+  if (cur !== p) { toast('', 1); return null; }
+  if (!map) { toast(type === 'sky' ? 'No sky found in this photo. Try Gradient or Brush.' : 'Nothing stands out as the subject here. Try Radial or Brush.', 5000); return null; }
+  $('#toast').classList.remove('on'); return map;
+}
 async function addMask(type) {
   const p = cur, t = Masks.TYPES[type];
   if (p.edit.masks.length >= Masks.MAX) return toast(`A photo can have ${Masks.MAX} masks. Delete one first.`);
-  if (t.code === 5) {
-    toast(type === 'sky' ? 'Finding the sky…' : 'Finding the subject…', 0);
-    let map; try { map = await locate(p, type); }
-    catch (err) { console.warn(err); return toast(err.message === 'offline' ? 'Couldn’t load the finder. Check your connection and try again.' : 'This browser can’t do that. Use Radial or Brush instead.', 5000); }
-    if (cur !== p) return toast('', 1);
-    if (!map) return toast(type === 'sky' ? 'No sky found in this photo. Try Gradient or Brush.' : 'Nothing stands out as the subject here. Try Radial or Brush.', 5000);
-    $('#toast').classList.remove('on');
-  }
+  if (t.code === 5 && !await seek(p, type)) return;
   const [w, h] = [engine.img.w, engine.img.h], mid = toPhoto(.5, .5), given = {};
   if (type === 'radial') { const [cw, ch] = engine.outSize(p.edit.crop), r = Math.min(cw, ch) * .3 / w; Object.assign(given, { x: mid[0], y: mid[1], rx: r, ry: r }); }
   if (type === 'linear') { const a = toPhoto(.5, .15), b = toPhoto(.5, .6); Object.assign(given, { x: a[0], y: a[1], X: b[0], Y: b[1] }); }
@@ -637,13 +674,20 @@ async function addMask(type) {
   if (type === 'brush') toast(coarse.matches ? 'Paint with one finger. Use two to zoom.' : 'Paint over the part to change. Scroll to zoom.');
   if (type === 'color') toast(tap + ' a colour in the photo.');
 }
+/* Any look: find the subject, lift it, and let the rest fall back. Two masks you can then adjust. */
+async function standOut() {
+  const p = cur, room = Masks.MAX - p.edit.masks.length; if (room < 2) return toast(`A photo can have ${Masks.MAX} masks. Delete one first.`);
+  const map = await seek(p, 'subject'); if (!map) return;
+  const made = Masks.auto(Masks.STANDOUT).map(({ auto, ...m }) => m); p.edit.masks.push(...made); p.mask = made[0].id; showMask = false; tool = null; dialAt.masks = null;
+  commit(); buildPanel(); draw(); toast('The subject is lifted and the background falls back. Adjust either one here.', 5000);
+}
 function masksPanel() {
-  const e = cur.edit, m = picked(), kinds = Object.entries(Masks.TYPES);
+  const e = cur.edit, m = picked(), kinds = [['auto', { name: 'Auto', icon: 'M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2zM19 3v4M17 5h4' }, standOut], ...Object.entries(Masks.TYPES).map(([id, t]) => [id, t, () => addMask(id)])];
   if (!m) return [
-    el('p', { className: 'foot lead', textContent: 'Pick the part of the photo to change.' }),
-    el('div', { className: 'kinds' }, kinds.map(([id, t]) => { const b = el('button', { type: 'button', onclick: () => addMask(id) }); b.innerHTML = icon(t.icon); b.append(t.name); return b; })),
+    el('p', { className: 'foot lead', textContent: 'Pick the part of the photo to change. Auto makes the subject stand out.' }),
+    el('div', { className: 'kinds' }, kinds.map(([, t, go]) => { const b = el('button', { type: 'button', onclick: go }); b.innerHTML = icon(t.icon); b.append(t.name); return b; })),
   ];
-  const plus = el('button', { type: 'button', className: 'icon', id: 'mask-add', 'aria-label': 'Add mask', onclick: () => openMenu(plus, [], kinds.map(([id, t]) => [t.name, () => addMask(id)])) }); plus.innerHTML = icon('M12 5v14M5 12h14');
+  const plus = el('button', { type: 'button', className: 'icon', id: 'mask-add', 'aria-label': 'Add mask', onclick: () => openMenu(plus, [], kinds.map(([, t, go]) => [t.name, go])) }); plus.innerHTML = icon('M12 5v14M5 12h14');
   const more = el('button', { type: 'button', className: 'icon', id: 'mask-more', 'aria-label': 'Mask actions', onclick: () => openMenu(more, [], maskMenu(m)) }); more.innerHTML = DOTS;
   const chips = e.masks.map(o => { const b = el('button', { type: 'button', className: 'mask' + (o.on ? '' : ' off'), onclick: () => { cur.mask = o.id; tool = null; showMask = true; buildPanel(); draw(); } }); b.innerHTML = icon(Masks.TYPES[o.type].icon); b.append(nameOf(o)); pressed(b, o === m); return b; });
   // Changing the photo hides the red; changing the mask shows it.
