@@ -156,6 +156,7 @@ const th = 'https://www.threads.com/@oterucoffeee/post/Dhir9DTmUIj';
 const matched = 'The author hasn’t published any settings. This look was matched to the photos in the post by eye and by measuring them.';
 const danny = 'https://www.instagram.com/reel/Dgj89Wlojdu/';
 const shado = 'https://www.instagram.com/reel/DfYKXZ0goHd/';
+const snow = 'https://www.instagram.com/reel/Dgy_2YdTFDL/', snowy = 'Made for snow. The author shoots it ⅔ to 1 stop brighter. The settings are as published; the finish was matched to their photos.';
 const cards = 'The settings are from the creator’s own card. The finish, with its light and depth, was matched to their sample photos.';
 const published = 'The settings are as published. The finish was matched to sample photos.';
 const mist = 'The settings are the creator’s own, and the finish was matched to their photos. They shot with a 1/4 Black Mist filter; bloom and soft glow stand in for it.';
@@ -262,6 +263,12 @@ const RECIPES = [
   { id: 'shadi', cam: 'x100v', name: 'Shadi’s Negative', by: 'shadi.3001', src: ig + 'DP7CR_uiG04/', wb: 'Auto', note: cards,
     look: { sim: 'neg', dr: 1, wx: 4, wy: -5, hi: -2, sh: 1, color: 3, sharp: -2, ev: -.2, temp: 14, depth: 4,
       fit: { sim: 'neg', ct: .24, hi: .3, sh: .15, satHi: -.5, tsh: [.003, .009], thi: [-.003, -.008], hue: { red: [-2, -.14, .03], orange: [-6, -.12, .01], yellow: [-8, -.05, -.01], green: [-9, -.08, -.01], cyan: [10, -.1, -.02], blue: [-12, -.14, -.01], purple: [16, -.2, 0], magenta: [12, -.08, 0] } } } },
+  { id: 'cwalpine', cam: 'x100v', name: 'Clockwise Alpine', by: 'clockwise_yvr', src: snow, wb: 'Auto', note: snowy,
+    look: { sim: 'neg', dr: 2, cce: 2, ccfx: 1, wx: -1, wy: -3, hi: -1, sh: -1.5, color: 4, sharp: -2, ev: .2, temp: 5, depth: 4,
+      fit: { sim: 'neg', ct: .4, hi: .42, sh: .38, key: -.03, white: -.01, tsh: [-.003, .002], thi: [.009, 0], hue: { red: [2, .08, -.01], orange: [0, .04, 0], green: [-6, -.06, -.02], cyan: [18, -.08, -.03], blue: [12, -.12, -.04], purple: [-10, -.12, 0] } } } },
+  { id: 'cwportra', cam: 'x100v', name: 'Clockwise Portra 400', by: 'clockwise_yvr', src: snow, wb: 'Auto', note: snowy,
+    look: { sim: 'chrome', dr: 2, grain: 2, cce: 2, wx: 2, wy: -4, hi: -1, sh: -1, color: 2, sharp: -2, clarity: -2, temp: 6, depth: 4,
+      fit: { sim: 'chrome', ct: .42, hi: .34, sh: .42, white: -.012, tsh: [.004, .014], thi: [.004, .009], hue: { red: [4, .1, 0], orange: [2, .12, 0], yellow: [-3, .04, 0], green: [-8, -.04, -.02], cyan: [14, -.05, -.03], blue: [-5, -.06, -.04] } } } },
   { id: 'summerchrome', cam: 'x100v', name: 'Summer Chrome', by: 'osanbilgi', src: ig + 'DgsjGq1CCTC/', wb: 'Auto',
     look: { sim: 'chrome', dr: 2, grain: 2, gsize: 1, cce: 2, wx: 5, wy: -6, hi: -2, sh: -2, color: 4, clarity: -4, ev: -.5, temp: -36, fit: { sim: 'chrome', ct: .08, sh: .14, white: -.01, sat: .13, clar: 2, tsh: [.002, .001], hue: { orange: [-2.4, .03, 0], yellow: [-1.9, .06, 0], blue: [-6, .02, 0] } } } },
   { id: 'cubanneg', cam: 'x100v', name: 'Classic Cuban Neg.', by: 'osanbilgi', src: ig + 'DgsjGq1CCTC/', wb: 'Auto',
