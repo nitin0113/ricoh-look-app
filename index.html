@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Ricoh look photo editor</title>
-<meta name="claude:search" content="A photo editor that colour grades pictures with Ricoh GR IV and Fujifilm X100V recipes. Open photos, pick a film look, adjust it with the camera's own menu settings, mask the subject, the sky or any area and change only that, mix and grade colours, bend curves, add bloom, soft glow, halation and grain, crop, frame and save. Dark iPhone and iPad style interface with the photo in the centre, round dials and a ruler to drag. Also: film simulation, LUT maker, preset editor.">
+<meta name="claude:search" content="A photo editor that colour grades pictures with Ricoh GR IV and Fujifilm X100V recipes. Open photos, pick a film look, adjust it with the camera's own menu settings, mask the subject, the sky or any area and change only that, mix and grade colours, bend curves, add bloom, soft glow, halation and grain, crop, frame and save. Opens RAW files too. Swipe across the photo to try the next look, or see every look at once. Also: film simulation, LUT maker, preset editor.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#000000">
 <meta name="description" content="Grade photos with Ricoh GR IV and Fujifilm X100V recipes, in the browser.">
@@ -16,31 +16,29 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body data-tab="looks">
+<h1 class="unseen">Ricoh look</h1>
 <header>
-  <button id="open" type="button" aria-label="Open photos"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 4H7a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-6M18.5 2v7M15 5.5h7M4 16l4-4 4 4 2.5-2.5L20 18.5"/></svg><span>Open<span class="long"> photos</span></span></button>
-  <span class="gap"></span>
-  <div class="pair"><button id="undo" class="icon" type="button" aria-label="Undo" title="Undo (Ctrl+Z)"><svg viewBox="0 0 24 24"><path d="M9 5 4.5 9.5 9 14M4.5 9.5H14a5 5 0 0 1 0 10h-3"/></svg></button><button id="redo" class="icon" type="button" aria-label="Redo" title="Redo (Ctrl+Shift+Z)"><svg viewBox="0 0 24 24"><path d="m15 5 4.5 4.5L15 14M19.5 9.5H10a5 5 0 0 0 0 10h3"/></svg></button></div>
-  <button id="split" class="icon" type="button" aria-pressed="false" aria-label="Before and after split" title="Before and after split"><svg viewBox="0 0 24 24"><path d="M12 3v18M9 5.5H6a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/><path d="M15 5.5h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-3z" fill="currentColor"/></svg></button>
+  <button id="open" class="icon" type="button" aria-label="Open photos" title="Open photos (Ctrl+O)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 4H7a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-6M18.5 2v7M15 5.5h7M4 16l4-4 4 4 2.5-2.5L20 18.5"/></svg></button>
+  <button id="undo" class="icon" type="button" aria-label="Undo" title="Undo (Ctrl+Z)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5 4.5 9.5 9 14M4.5 9.5H14a5 5 0 0 1 0 10h-3"/></svg></button>
+  <button id="redo" class="icon" type="button" aria-label="Redo" title="Redo (Ctrl+Shift+Z)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 4.5 4.5L15 14M19.5 9.5H10a5 5 0 0 0 0 10h3"/></svg></button>
+  <span id="hint"></span>
+  <button id="split" class="icon" type="button" aria-pressed="false" aria-label="Before and after split" title="Before and after split"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M9 5.5H6a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/><path d="M15 5.5h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-3z" fill="currentColor"/></svg></button>
+  <button id="more" class="icon" type="button" aria-label="Look details and actions" title="Look details and actions"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h.01M12 12h.01M18 12h.01" stroke-width="2.8"/></svg></button>
   <button id="export" class="main" type="button">Export</button>
   <input id="files" type="file" accept="image/*" multiple hidden>
 </header>
 
-<aside id="looks" aria-label="Looks">
-  <h1>Ricoh look</h1>
-  <div class="seg" id="cams" role="group" aria-label="Camera"></div>
-  <div id="list"></div>
-  <div id="strength"></div>
-</aside>
-
 <section id="stage" aria-label="Photo">
   <div id="mat"><span id="caption"></span></div>
   <canvas id="view"></canvas>
+  <div id="over" aria-hidden="true" hidden><canvas></canvas><i></i></div>
   <div id="divider" hidden><i></i></div>
   <div id="cropper" hidden></div>
   <div id="masker" hidden></div>
   <div id="ring" hidden></div>
+  <p id="flash" aria-hidden="true"></p>
   <div id="tools" role="group" aria-label="Mask tools" hidden></div>
-  <p id="hint"></p>
+  <button id="start" type="button" hidden>Open your photos</button>
   <div id="zoom">
     <button id="fit" type="button" aria-pressed="true">Fit</button><button id="full" type="button" aria-pressed="false">100%</button>
   </div>
@@ -50,9 +48,15 @@
 
 <div id="strip" hidden></div>
 
-<aside id="panel" aria-label="Settings"></aside>
-
 <nav id="tabs" aria-label="Tools"></nav>
+
+<aside id="looks" aria-label="Looks">
+  <div id="cams" class="subs"></div>
+  <div id="list"></div>
+  <div id="strength"></div>
+</aside>
+
+<aside id="panel" aria-label="Settings"></aside>
 
 <dialog id="exporter" class="sheet" tabindex="-1" aria-label="Export"></dialog>
 <dialog id="menu" tabindex="-1" aria-label="Actions"></dialog>

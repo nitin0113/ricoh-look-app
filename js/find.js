@@ -35,22 +35,27 @@ void main(){
     o=mix(mix(at(q,s),at(q+ivec2(1,0),s),f.x),mix(at(q+ivec2(0,1),s),at(q+1,s),f.x),f.y); return; }
   o=at(p,s);
 }`;
-const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const bytes = s => { const t = atob(s), o = new Uint8Array(t.length); for (let i = 0; i < o.length; i++) o[i] = t.charCodeAt(i); return o; };
 const nap = () => new Promise(r => setTimeout(r));
+/* All the long work here gives way every few milliseconds, so the page stays smooth while it runs. */
+let since = 0;
+const breathe = async () => { if (performance.now() - since > 7) { await nap(); since = performance.now(); } };
+const each = async (list, f) => { const o = []; for (const a of list) { o.push(f(a)); await breathe(); } return o; };
 
 async function network(M, rgb) {                          // rgb: Float32Array RGBA, size × size
   const canvas = document.createElement('canvas'), gl = canvas.getContext('webgl2', { antialias: false, depth: false });
   if (!gl || !(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'))) throw new Error('unsupported');
-  const program = fs => {
+  const aside = gl.getExtension('KHR_parallel_shader_compile');
+  const program = async fs => {
     const p = gl.createProgram();
-    for (const [type, src] of [[gl.VERTEX_SHADER, VERT], [gl.FRAGMENT_SHADER, fs]]) {
-      const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
-      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
-      gl.attachShader(p, s);
-    }
-    gl.linkProgram(p); return { p, u: n => gl.getUniformLocation(p, n) };
+    for (const [type, src] of [[gl.VERTEX_SHADER, VERT], [gl.FRAGMENT_SHADER, fs]]) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); gl.attachShader(p, s); }
+    gl.linkProgram(p); if (aside) while (!gl.getProgramParameter(p, aside.COMPLETION_STATUS_KHR) && !gl.isContextLost()) await nap();
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) || 'link');
+    return { p, u: n => gl.getUniformLocation(p, n) };
   };
-  const conv = {}, each = program(EACH), S = M.size, weights = new Int8Array(bytes(M.weights).buffer), floats = new Float32Array(bytes(M.floats).buffer);
+  /* Wait for the graphics chip to finish what it was given, so the page's own drawing gets its turn. */
+  const settle = async () => { const f = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush(); do await nap(); while (gl.clientWaitSync(f, 0, 0) === gl.TIMEOUT_EXPIRED); gl.deleteSync(f); since = performance.now(); };
+  const conv = {}, plain = await program(EACH), S = M.size, weights = new Int8Array(bytes(M.weights).buffer), floats = new Float32Array(bytes(M.floats).buffer);
   gl.bindVertexArray(gl.createVertexArray()); gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer()); gl.blendFunc(gl.ONE, gl.ONE);
   gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, gl.createBuffer());
   const T = {}, uses = {}, spare = [];
@@ -73,7 +78,7 @@ async function network(M, rgb) {                          // rgb: Float32Array R
   for (const [op, ins, id, ch, K, dil, w] of M.steps) {
     const out = last = make(id, w, ch);
     if (op === 'c') {
-      const c = conv[K] ||= program(CONV(K)), inCh = ins.reduce((n, [i]) => n + T[i].ch, 0), taps = K * K, per = inCh * taps, scale = floats.subarray(fp, fp + ch), bias = floats.subarray(fp + ch, fp + 2 * ch);
+      const c = conv[K] ||= await program(CONV(K)), inCh = ins.reduce((n, [i]) => n + T[i].ch, 0), taps = K * K, per = inCh * taps, scale = floats.subarray(fp, fp + ch), bias = floats.subarray(fp + ch, fp + 2 * ch);
       gl.useProgram(c.p); gl.uniform1i(c.u('u_dil'), dil); gl.enable(gl.BLEND);
       for (let o = 0; o < out.layers; o += 4) {
         const n = Math.min(4, out.layers - o); attach(out, o, n);
@@ -91,27 +96,27 @@ async function network(M, rgb) {                          // rgb: Float32Array R
               }
             }
             gl.bufferData(gl.UNIFORM_BUFFER, taps * 16 * 64 > block.byteLength ? block : block.subarray(0, taps * 16 * 16), gl.STREAM_DRAW);
-            gl.uniform1i(c.u('u_first'), l); gl.uniform1i(c.u('u_layers'), m); gl.drawArrays(gl.TRIANGLES, 0, 3);
+            gl.uniform1i(c.u('u_first'), l); gl.uniform1i(c.u('u_layers'), m); gl.drawArrays(gl.TRIANGLES, 0, 3); await breathe();
           }
           base += t.ch;
         }
       }
       gl.disable(gl.BLEND); wp += per * ch; fp += 2 * ch;
     } else {
-      gl.useProgram(each.p); gl.uniform1i(each.u('u_op'), 'pra'.indexOf(op));
+      gl.useProgram(plain.p); gl.uniform1i(plain.u('u_op'), 'pra'.indexOf(op));
       for (let l = 0; l < out.layers; l++) {
         attach(out, l, 1);
         ins.forEach(([i, relu], k) => {
-          gl.bindTexture(gl.TEXTURE_2D_ARRAY, T[i].tex); gl.uniform1i(each.u('u_layer'), l); gl.uniform1f(each.u('u_floor'), relu ? 0 : -1e4); gl.uniform2f(each.u('u_scale'), T[i].w / w, T[i].w / w);
+          gl.bindTexture(gl.TEXTURE_2D_ARRAY, T[i].tex); gl.uniform1i(plain.u('u_layer'), l); gl.uniform1f(plain.u('u_floor'), relu ? 0 : -1e4); gl.uniform2f(plain.u('u_scale'), T[i].w / w, T[i].w / w);
           if (k) gl.enable(gl.BLEND); gl.drawArrays(gl.TRIANGLES, 0, 3);
         });
         gl.disable(gl.BLEND);
       }
     }
     for (const [i] of ins) if (!--uses[i]) { spare.push(T[i]); delete T[i]; }
-    if (++count % 8 === 0) { gl.flush(); await nap(); }   // leave the page responsive
+    if (++count % 4 === 0) await settle();
   }
-  attach(last, 0, 1);
+  attach(last, 0, 1); await settle();
   const px = new Float32Array(S * S * 4); gl.readPixels(0, 0, S, S, gl.RGBA, gl.FLOAT, px);
   const err = gl.getError(); if (err || gl.isContextLost()) throw new Error('gl ' + err);
   gl.getExtension('WEBGL_lose_context')?.loseContext();
@@ -146,20 +151,21 @@ function resize(a, w, h, W, H) {
 }
 /* Snap a rough map to the photo's own edges: He, Sun and Tang's guided filter, with colour as the guide.
    The fit is done at reduced size and applied at full mask size. */
-function snap(map, w, h, photo, r, eps) {
-  const n = w * h, C = [0, 1, 2].map(k => { const c = new Float32Array(photo.w * photo.h); for (let i = 0; i < c.length; i++) c[i] = photo.data[i * 4 + k] / 255; return c; });
-  const I = C.map(c => resize(c, photo.w, photo.h, w, h)), mul = (a, b) => { const o = new Float32Array(n); for (let i = 0; i < n; i++) o[i] = a[i] * b[i]; return o; };
-  const mI = I.map(c => box(c, w, h, r)), mp = box(map, w, h, r), Ip = I.map(c => box(mul(c, map), w, h, r));
-  const pairs = [[0, 0], [0, 1], [0, 2], [1, 1], [1, 2], [2, 2]].map(([a, b]) => [box(mul(I[a], I[b]), w, h, r), mI[a], mI[b]]);
+async function snap(map, w, h, photo, r, eps) {
+  const n = w * h, C = await each([0, 1, 2], k => { const c = new Float32Array(photo.w * photo.h); for (let i = 0; i < c.length; i++) c[i] = photo.data[i * 4 + k] / 255; return c; });
+  const I = await each(C, c => resize(c, photo.w, photo.h, w, h)), mul = (a, b) => { const o = new Float32Array(n); for (let i = 0; i < n; i++) o[i] = a[i] * b[i]; return o; };
+  const mI = await each(I, c => box(c, w, h, r)), mp = box(map, w, h, r), Ip = await each(I, c => box(mul(c, map), w, h, r));
+  const II = await each([[0, 0], [0, 1], [0, 2], [1, 1], [1, 2], [2, 2]], ([a, b]) => box(mul(I[a], I[b]), w, h, r));
   const A = [0, 1, 2].map(() => new Float32Array(n)), B = new Float32Array(n);
   for (let i = 0; i < n; i++) {
-    const [a, b, c, d, e, f] = pairs.map(([m, x, y], k) => m[i] - x[i] * y[i] + (k === 0 || k === 3 || k === 5 ? eps : 0));
-    const p = Ip[0][i] - mI[0][i] * mp[i], q = Ip[1][i] - mI[1][i] * mp[i], s = Ip[2][i] - mI[2][i] * mp[i];
+    if (!(i & 8191)) await breathe();
+    const R = mI[0][i], G = mI[1][i], L = mI[2][i], a = II[0][i] - R * R + eps, b = II[1][i] - R * G, c = II[2][i] - R * L, d = II[3][i] - G * G + eps, e = II[4][i] - G * L, f = II[5][i] - L * L + eps;
+    const p = Ip[0][i] - R * mp[i], q = Ip[1][i] - G * mp[i], s = Ip[2][i] - L * mp[i];
     const u = d * f - e * e, v = c * e - b * f, z = b * e - c * d, det = a * u + b * v + c * z || 1e-9;
     const x0 = (u * p + v * q + z * s) / det, x1 = (v * p + (a * f - c * c) * q + (b * c - a * e) * s) / det, x2 = (z * p + (b * c - a * e) * q + (a * d - b * b) * s) / det;
-    A[0][i] = x0; A[1][i] = x1; A[2][i] = x2; B[i] = mp[i] - x0 * mI[0][i] - x1 * mI[1][i] - x2 * mI[2][i];
+    A[0][i] = x0; A[1][i] = x1; A[2][i] = x2; B[i] = mp[i] - x0 * R - x1 * G - x2 * L;
   }
-  const big = [...A, B].map(a => resize(box(a, w, h, r), w, h, photo.w, photo.h)), o = new Uint8Array(photo.w * photo.h);
+  const big = await each([...A, B], a => resize(box(a, w, h, r), w, h, photo.w, photo.h)), o = new Uint8Array(photo.w * photo.h);
   for (let i = 0; i < o.length; i++) o[i] = clamp(((big[0][i] * C[0][i] + big[1][i] * C[1][i] + big[2][i] * C[2][i] + big[3][i]) - .08) / .84, 0, 1) * 255;
   return o;
 }
@@ -181,7 +187,7 @@ async function find(kind, photo) {
   const r = Math.floor(Math.max(photo.w, photo.h) / S / 2);
   for (let k = 0; k < 3; k++) {
     let c = new Float32Array(photo.w * photo.h); for (let i = 0; i < c.length; i++) c[i] = photo.data[i * 4 + k] / 255;
-    if (r) c = box(c, photo.w, photo.h, r);
+    await breathe(); if (r) c = box(c, photo.w, photo.h, r); await breathe();
     const s = resize(c, photo.w, photo.h, S, S); for (let i = 0; i < n; i++) x[i * 4 + k] = (s[i] - m.mean[k]) / m.dev[k];
   }
   const y = await network(M, x); let sum = 0;

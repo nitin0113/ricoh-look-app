@@ -135,7 +135,7 @@ const LIGHT = [
   range('bloom', 'Bloom', 0, 10), range('glow', 'Soft glow', 0, 10), range('spread', 'Glow spread', 0, 10, { def: 5 }),
   range('halo', 'Halation', 0, 10), range('vig', 'Vignette', 0, 10),
 ];
-const TEMP = range('temp', 'Temperature', -100, 100);
+const TEMP = range('temp', 'Warmth', -100, 100);
 /* The usual photo editor's tone and colour sliders, on top of whatever the camera offers. */
 const TONE = [
   range('tcon', 'Contrast', -100, 100), range('thi', 'Highlights', -100, 100), range('tsh', 'Shadows', -100, 100),
