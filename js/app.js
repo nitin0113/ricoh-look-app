@@ -1200,7 +1200,9 @@ async function offline() {
   try {
     const reg = await sw.register('sw.js', { updateViaCache: 'none' });
     document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && reg.update().catch(() => {}));   // a Home Screen app can stay open for days
-    await sw.ready; if (first && await caches.match('index.html', { ignoreSearch: true })) toast('Ready to use offline.');
+    await sw.ready; if (!first || !await caches.match('index.html', { ignoreSearch: true })) return;
+    while ($('#toast').classList.contains('on')) await new Promise(r => setTimeout(r, 400));   // after anything you're still reading
+    toast('Ready to use offline.');
   } catch { /* online only */ }
 }
 async function start() {
