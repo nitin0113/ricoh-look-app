@@ -1,6 +1,7 @@
-/* Opens camera RAW files. LibRaw (js/raw-decoder.js, loaded with the first RAW) reads the sensor data in a worker, and one
-   neutral tone curve turns it into a plain, natural picture for the looks to start from. If a file can't be developed,
-   the JPEG that the camera stored inside it is used instead. */
+/* Opens camera RAW files. LibRaw (js/raw-decoder.js, loaded with the first RAW) reads the sensor data in a worker, which
+   hands over the sensor's own red, green and blue at full depth. The shader develops them with one neutral tone curve, a
+   plain, natural picture for the looks to start from, so exposure, white balance, highlights and shadows are set before
+   anything is lost. If a file can't be developed, the JPEG that the camera stored inside it is used instead. */
 (() => {
 'use strict';
 const KINDS = 'dng raf cr2 cr3 crw nef nrw arw sr2 srf srw rw2 rwl orf ori pef 3fr fff iiq erf mrw mos mef kdc dcr gpr'.split(' ');
@@ -31,11 +32,11 @@ function worker() {
     postMessage({ meta, thumb });
   }
   const xtrans = () => /fuji/i.test(meta.normalizedMake) && !meta.dngVersion;   // three passes instead of one would take twice as long for no visible gain
-  /* Linear 16-bit sRGB with the camera's white balance, highlights blended where one colour clipped before the others. */
+  /* Linear 16-bit colours of the sensor itself, with the camera's white balance. Highlights are blended where one colour clipped before the others. */
   function process(half) {
     const p = M._malloc(80), v = new DataView(M.HEAPU8.buffer, p, 80);
     for (let i = 0; i < 80; i += 4) v.setInt32(i, 0, true);
-    [half, 16, 1, xtrans() ? 2 : 3, 1, 0, 1, 2, -1, 0].forEach((x, i) => v.setInt32(i * 4, x, true));   // half size, bits, sRGB, quality, camera WB, auto WB, no auto brightness, highlights, flip, four colours
+    [half, 16, 0, xtrans() ? 2 : 3, 1, 0, 1, 2, -1, 0].forEach((x, i) => v.setInt32(i * 4, x, true));   // half size, bits, colours as they are, quality, camera WB, auto WB, no auto brightness, highlights, flip, four colours
     v.setFloat32(40, 1, true); v.setInt32(60, 1, true); v.setFloat64(64, 1, true); v.setFloat64(72, 1, true);   // brightness, own gamma: none
     M.cwrap('wlibraw_apply_params', null, ['number', 'number'])(lib, p); M._free(p);
     must(call('libraw_dcraw_process', lib));
@@ -44,13 +45,30 @@ function worker() {
   /* The curve that camera JPEGs share, once brightness is lined up: measured from eight makers' files. The exposure is the
      one that brings this photo closest to the camera's own preview, given as luminance at evenly spaced percentiles. */
   const S = x => { const p = x ** 1.5; return p / (p + .102); };
-  const code = y => y <= .0031308 ? 12.92 * y : 1.055 * y ** (1 / 2.4) - .055;
-  function curveFor(src, aim) {
-    const m = meta.cameraMultipliers, top = m[1] > 0 ? Math.max(m[0], m[1], m[2]) / m[1] : 2, unit = top / 65535;   // 1 = where green clips
+  const code = y => y <= .0031308 ? 12.92 * y : 1.055 * y ** (1 / 2.4) - .055, light = v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4;
+  /* How light is stored: along that curve up to KNEE, which spreads the steps the way the eye does, then evenly in stops,
+     so highlights that the curve squeezes into white keep their detail. light() in engine.js is the way back. */
+  const KNEE = .4, LOW = S(KNEE), RISE = 1.5 * LOW * (1 - LOW), keep = x => x < KNEE ? S(x) : LOW + RISE * Math.log(x / KNEE);
+  const matrix = () => { const m = meta.rgbCam?.map(r => r.slice(0, 3)); return m?.length === 3 && m.every(r => Math.abs(r[0] + r[1] + r[2] - 1) < .05) ? m : [[1, 0, 0], [0, 1, 0], [0, 0, 1]]; };   // sensor colours to sRGB
+  const perGreen = () => { const m = meta.cameraMultipliers; return (m[1] > 0 ? Math.max(m[0], m[1], m[2]) / m[1] : 2) / 65535; };   // makes 1 the value where green clips
+  /* Sensors clip a little earlier than the file says, and not each colour alike, which leaves blown-out areas slightly pink.
+     The brightest pixels, when many share one colour, show by how much. */
+  function clean(src) {
+    const step = 3 * Math.max(1, Math.floor(src.length / 3 / 2e5)), y = [], low = .9 / perGreen(); for (let i = 0; i < src.length - 2; i += step) y.push(src[i] + src[i + 1] + src[i + 2]);
+    const edge = .99 * Float32Array.from(y).sort()[Math.floor(y.length * .9999)]; if (edge < 3.3 * low) return;
+    const sum = [0, 0, 0]; let n = 0; y.forEach((v, i) => { if (v >= edge) { for (let c = 0; c < 3; c++) sum[c] += src[i * step + c]; n++; } }); if (n < y.length * 5e-4) return;
+    const mean = (sum[0] + sum[1] + sum[2]) / 3 / n, off = sum.map(v => mean - v / n), most = off.map(v => 65535 - v); if (off.some(v => Math.abs(v) > .04 * mean)) return;   // more than that is a real colour
+    for (let i = 0; i < src.length; i += 3) {
+      const t = ((src[i] + src[i + 1] + src[i + 2]) / 3 / low - 1) * 5; if (t <= 0) continue;
+      for (let c = 0; c < 3; c++) src[i + c] = Math.min(most[c], src[i + c]) + off[c] * Math.min(1, t);
+    }
+  }
+  function curveFor(src, aim, rgb) {
+    const unit = perGreen();
     let gain = 1;
     if (aim) {
-      const lum = [], step = 3 * Math.max(1, Math.floor(src.length / 3 / 60000));
-      for (let i = 0; i < src.length - 2; i += step) lum.push((.2126 * src[i] + .7152 * src[i + 1] + .0722 * src[i + 2]) * unit);
+      const lum = [], step = 3 * Math.max(1, Math.floor(src.length / 3 / 60000)), [r, g, b] = [0, 1, 2].map(i => .2126 * rgb[0][i] + .7152 * rgb[1][i] + .0722 * rgb[2][i]);
+      for (let i = 0; i < src.length - 2; i += step) lum.push(Math.max(0, r * src[i] + g * src[i + 1] + b * src[i + 2]) * unit);
       lum.sort((a, b) => a - b);
       const x = aim.map((_, i) => lum[Math.floor((i + 1) / (aim.length + 1) * lum.length)]), want = aim.map(code);
       let best = Infinity;
@@ -59,15 +77,20 @@ function worker() {
         if (d < best) { best = d; gain = 2 ** e; }
       }
     }
-    const white = S(gain), k = (1 / white - 1) / white ** 4, T = new Uint16Array(65536);   // reaches white exactly where the sensor clips
-    for (let i = 0; i < 65536; i++) { const s = S(i * unit * gain); T[i] = 65280 * code(Math.min(1, s * (1 + k * s ** 4))); }
-    return T;
+    const white = S(gain), k = (1 / white - 1) / white ** 4, seen = x => { const s = S(x); return s * (1 + k * s ** 4); };   // reaches white exactly where the sensor clips
+    /* T: sensor value → step on an even scale to the eye. Y: step → stored value. C: step → what the curve makes of it. B: the way back from C, by square root. */
+    const T = new Int32Array(65536); for (let i = 0; i < 65536; i++) T[i] = 65280 * code(keep(i * unit * gain));
+    const n = T[65535] + 1, Y = new Float32Array(n), C = new Float32Array(n), B = new Float32Array(4097);
+    for (let i = 0; i < n; i++) { const y = Y[i] = light(i / 65280); C[i] = y < LOW ? y * (1 + k * y ** 4) : seen(KNEE * Math.exp((y - LOW) / RISE)); }
+    const most = Math.sqrt(C[n - 1]); for (let i = 0, j = 0; i <= 4096; i++) { const c = (i / 4096 * most) ** 2; while (j < n - 2 && C[j + 1] < c) j++; const d = C[j + 1] - C[j]; B[i] = Y[j] + (Y[j + 1] - Y[j]) * (d > 0 ? Math.min(1, Math.max(0, (c - C[j]) / d)) : 0); }
+    return { T, Y, C, B, most, gain, unit, seen };
   }
   /* An iPhone builds its RAW from several exposures, which leaves it paler than any other camera's: bring its colour level with Apple's own version. */
-  function vividness(src, T, want) {
+  function vividness(src, { gain, unit, seen }, want, rgb) {
     if (!want || !/apple/i.test(meta.make)) return 1;
-    let sum = 0, n = 0; for (let i = 0; i < src.length - 2; i += 3 * 101, n++) { const r = T[src[i]], g = T[src[i + 1]], b = T[src[i + 2]]; sum += Math.max(r, g, b) - Math.min(r, g, b); }
-    return Math.min(1.4, Math.max(1, want * 65280 * n / sum));
+    const step = 3 * Math.max(1, Math.floor(src.length / 3 / 20000)); let sum = 0, n = 0;
+    for (let i = 0; i < src.length - 2; i += step, n++) { const c = rgb.map(r => code(Math.min(1, seen(Math.max(0, r[0] * src[i] + r[1] * src[i + 1] + r[2] * src[i + 2]) * unit * gain)))); sum += Math.max(...c) - Math.min(...c); }
+    return Math.min(1.4, Math.max(1, want * n / sum));
   }
   /* Lens shading that phones leave for the editor to correct: gains on a small grid, one set per colour, laid over the sensor. */
   function shade(src, W, H) {
@@ -87,10 +110,32 @@ function worker() {
       }
     }
   }
-  /* To 8 bits. A little noise hides the steps. Colour, not detail, is averaged over a few pixels, which removes the false
-     colours of fine patterns and most colour noise. Full-size photos also get the light sharpening every camera applies. */
-  function finish(src, W, H, T, { sharp, soft, vivid }) {
-    const out = new Uint8ClampedArray(W * H * 4), noise = crypto.getRandomValues(new Uint8Array(65536)), reach = Math.max(1, soft), K = 2 * reach + 2;
+  /* The picture, and smaller copies of it for the shader to draw small views from. Each number is a 9-bit fraction with an
+     exponent shared by the three colours: steps of a third of a percent from the deepest shadow to the brightest light,
+     finer than the sensor's own noise. A little noise hides them. Colour, not detail, is averaged over a few pixels, which
+     removes the false colours of fine patterns and most colour noise. Full-size photos also get the light sharpening every camera applies. */
+  function finish(src, W, H, { T, Y, C, B, most }, { sharp, soft }) {
+    const sizes = [[W, H, 0]]; let all = W * H;
+    for (let w = W >> 1, h = H >> 1; Math.min(w, h) >= 8; w >>= 1, h >>= 1) { sizes.push([w, h, all]); all += w * h; }
+    const out = new Uint32Array(all), dots = Float32Array.from(crypto.getRandomValues(new Uint8Array(65536)), v => (v + .5) / 256), SCALE = Float64Array.from({ length: 32 }, (_, e) => 2 ** (24 - e)); let n = 0;
+    const put = (o, r, g, b) => {
+      const e = Math.max(0, 23 - Math.clz32((r > g ? r > b ? r : b : g > b ? g : b) * 16777216)), k = SCALE[e]; n = (n + 3) & 65535;
+      out[o] = (e << 27 | Math.min(511, b * k + dots[n]) << 18 | Math.min(511, g * k + dots[n + 1 & 65535]) << 9 | Math.min(511, r * k + dots[n + 2 & 65535])) >>> 0;
+    };
+    /* Takes a picture row by row, and stores it at half the size. What is averaged is what you see, after the curve, as when a finished photo is made smaller. */
+    const smaller = i => {
+      if (!sizes[i]) return () => {};
+      const [w, h, at] = sizes[i], [W, H] = sizes[i - 1], fx = W / w, fy = H / h, sum = new Float32Array(w * 3 + 3), next = smaller(i + 1), from = new Int32Array(w), a = new Float32Array(w), z = new Float32Array(w), k = 4096 / most; let y = 0, j = 0;
+      for (let x = 0; x < w; x++) { const s = x * fx, f = Math.floor(s + 1e-6); from[x] = f * 3; a[x] = 1 - (s - f); z[x] = Math.max(0, fx - 1 - a[x]); }
+      const add = (row, part) => { const p = part / fx / fy; for (let x = 0, o = 0; x < w; x++) { const i = from[x], A = a[x], Z = z[x]; for (let c = 0; c < 3; c++, o++) sum[o] += p * (A * row[i + c] + row[i + 3 + c] + Z * row[i + 6 + c]); } };
+      const back = c => { const x = Math.sqrt(c) * k, i = x | 0; return i > 4095 ? B[4096] : B[i] + (B[i + 1] - B[i]) * (x - i); };
+      return row => {
+        const end = (j + 1) * fy, part = Math.min(1, end - y); add(row, part); if (++y < end - 1e-6) return;
+        for (let x = 0, o = at + j * w; x < w; x++, o++) put(o, back(sum[x * 3]), back(sum[x * 3 + 1]), back(sum[x * 3 + 2]));
+        next(sum); sum.fill(0); j++; if (part < 1 - 1e-6) add(row, 1 - part);
+      };
+    };
+    const half = smaller(1), seen = new Float32Array(W * 3 + 3), last = Y.length - 1, reach = Math.max(1, soft), K = 2 * reach + 2;
     const ring = Array.from({ length: K }, () => ({ l: new Int32Array(W + 2), a: new Int32Array(W), b: new Int32Array(W) })), row = y => ring[(y + K) % K];
     const load = at => {
       const { l, a, b } = row(at);
@@ -99,43 +144,42 @@ function worker() {
       }
       l[0] = l[1]; l[W + 1] = l[W];
     };
-    const sumA = new Int32Array(W), sumB = new Int32Array(W), each = vivid / (2 * soft + 1) ** 2;
+    const sumA = new Int32Array(W), sumB = new Int32Array(W), each = 1 / (2 * soft + 1) ** 2;
     for (let y = -reach; y <= reach; y++) load(y);
     for (let y = -soft; y <= soft; y++) { const r = row(y); for (let x = 0; x < W; x++) { sumA[x] += r.a[x]; sumB[x] += r.b[x]; } }
     for (let y = 0, o = 0; y < H; y++) {
       const p = row(y - 1).l, q = row(y).l, r = row(y + 1).l;
-      let a = 0, b = 0, n = (y * 40503) & 65535;
+      let a = 0, b = 0;
       for (let x = -soft; x <= soft; x++) { const i = Math.min(W - 1, Math.max(0, x)); a += sumA[i]; b += sumB[i]; }
-      for (let x = 0; x < W; x++, o += 4) {
+      for (let x = 0, t = 0; x < W; x++, o++, t += 3) {
         const l = q[x + 1]; let add = 0;
         if (sharp) {
           const d = l - ((p[x] + p[x + 2] + r[x] + r[x + 2] + 2 * (p[x + 1] + q[x] + q[x + 2] + r[x + 1]) + 4 * l) >> 4);
           add = d * sharp * Math.min(1, Math.abs(d) / 300); add = add > 4000 ? 4000 : add < -4000 ? -4000 : add;   // leaves faint noise alone, and bright edges without halos
         }
-        const A = a * each, B = b * each, G = l - (A + B) / 4 + add;
-        out[o] = (G + A + noise[n = (n + 1) & 65535]) >> 8;
-        out[o + 1] = (G + noise[n = (n + 1) & 65535]) >> 8;
-        out[o + 2] = (G + B + noise[n = (n + 1) & 65535]) >> 8;
-        out[o + 3] = 255;
+        const A = a * each, B = b * each, g = l - (A + B) / 4 + add;
+        const R = Math.min(last, Math.max(0, g + A)) | 0, G = Math.min(last, Math.max(0, g)) | 0, V = Math.min(last, Math.max(0, g + B)) | 0;
+        put(o, Y[R], Y[G], Y[V]); seen[t] = C[R]; seen[t + 1] = C[G]; seen[t + 2] = C[V];
         const i = x + soft + 1 < W ? x + soft + 1 : W - 1, j = x > soft ? x - soft : 0; a += sumA[i] - sumA[j]; b += sumB[i] - sumB[j];
       }
+      half(seen);
       load(y + 1 + reach);
       const come = row(y + 1 + soft), go = row(y - soft); for (let x = 0; x < W; x++) { sumA[x] += come.a[x] - go.a[x]; sumB[x] += come.b[x] - go.b[x]; }
     }
-    return out;
+    return { data: out, sizes };
   }
   function develop({ aim, full }) {
     must(call('libraw_unpack', lib));
-    const iso = Math.log2(Math.max(1, meta.isoSpeed / 200)); let T = null, vivid = 1;
+    const iso = Math.log2(Math.max(1, meta.isoSpeed / 200)); const rgb = matrix(); let curve = null, rich = 1;
     for (const half of full ? [1, 0] : [1]) {
       const pic = process(half), { w, h } = pic, whole = !half || w * h > meta.width * meta.height * .6;   // files that are already full colour have no half size
       let src = new Uint16Array(M.HEAPU8.buffer, pic.data, w * h * pic.colors);
       if (pic.colors === 1) { const g = src; src = new Uint16Array(w * h * 3); for (let i = 0; i < g.length; i++) src[i * 3] = src[i * 3 + 1] = src[i * 3 + 2] = g[i]; }
-      if (map) shade(src, w, h);
-      if (!T) { T = curveFor(src, aim?.light); vivid = vividness(src, T, aim?.color); }
-      const data = finish(src, w, h, T, { vivid, sharp: whole ? 1.1 * Math.min(1, Math.max(.25, 1.25 - iso * .22)) : 0, soft: !whole ? 0 : iso >= 5 ? 3 : iso >= 3 || xtrans() ? 2 : 1 });
+      clean(src); if (map) shade(src, w, h);
+      if (!curve) { curve = curveFor(src, aim?.light, rgb); rich = vividness(src, curve, aim?.color, rgb); }
+      const image = finish(src, w, h, curve, { sharp: whole ? 1.1 * Math.min(1, Math.max(.25, 1.25 - iso * .22)) : 0, soft: !whole ? 0 : iso >= 5 ? 3 : iso >= 3 || xtrans() ? 2 : 1 });
       free(pic);
-      const last = whole || !full; postMessage({ data, w, h, draft: !last }, [data.buffer]);
+      const last = whole || !full; postMessage({ image: { ...image, clip: curve.gain, rgb, rich }, w, h, draft: !last }, [image.data.buffer]);
       if (last) return;
     }
   }
@@ -154,7 +198,10 @@ const stopped = () => Object.assign(new Error('stopped'), { stopped: true });
 const stop = () => { turn++; stopNow?.(); };              // one at a time, because each needs several hundred MB
 
 /* Develops a file. draft(image, meta) is called with a half-size version first; the result is { image, meta, from }, where
-   from is 'sensor', 'half' (a phone short of memory) or 'preview' (the camera's own JPEG). */
+   from is 'sensor', 'half' (a phone short of memory) or 'preview' (the camera's own JPEG).
+   An image from the sensor is { data, sizes, clip, rgb, rich }: packed colours, [width, height, start] of each size of the
+   picture from the largest down, the stored light at which the sensor clips, the matrix that turns its colours into sRGB,
+   and how much richer to make them. */
 async function open(file, { phone = false, draft } = {}) {
   stop();
   const mine = turn; let w = null, meta = null, best = null;
@@ -171,7 +218,7 @@ async function open(file, { phone = false, draft } = {}) {
           const aim = m.thumb && await levels(new Blob([m.thumb], { type: 'image/jpeg' })).catch(() => null);
           w.postMessage({ aim, full: !phone || need < 6e8 }); return;
         }
-        const image = new ImageData(m.data, m.w, m.h);
+        const { image } = m;
         if (m.draft) { best = image; draft?.(image, meta); } else ok({ image, meta, from: m.w * m.h > meta.width * meta.height * .6 ? 'sensor' : 'half' });
       };
       w.postMessage({ wasm: D.wasm, file: bytes, shading });

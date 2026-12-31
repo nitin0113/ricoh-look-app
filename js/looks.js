@@ -146,6 +146,9 @@ const EXTRAS = [TEMP, ...LIGHT, ...TONE];
 /* Kept only where changed. mix: colour → [hue, saturation, brightness]. zones: part → [hue°, strength, brightness].
    curve: rgb, r, g, b → [[x, y], …], 0 to 100. */
 const NESTED = ['mix', 'zones', 'curve'];
+/* What can be set on a RAW file's sensor data, before it is developed. A look's own values were matched on finished photos
+   and stay where they were; `own` remembers them, and only what you change from there goes to the sensor. */
+const DEEP = ['ev', 'temp', 'wx', 'wy', 'thi', 'tsh'];
 
 /* ---------- Recipes ----------
    Settings are as published at `src`. wb is the white balance the recipe asks for in camera;
@@ -322,6 +325,7 @@ function fullLook(cam, look = {}) {
   for (const c of [...CAMERAS[cam].controls, ...EXTRAS]) out[c.id] = c.def;
   Object.assign(out, look);
   for (const k of NESTED) out[k] = JSON.parse(JSON.stringify(out[k] || {}));
+  out.own = { ...out.own || Object.fromEntries(DEEP.map(k => [k, out[k]])) };
   return out;
 }
 /* A smooth curve through points that never overshoots (Fritsch and Carlson). 0..1 in and out. */
@@ -345,8 +349,14 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const TONES = [[0, 0], [.012, .038], [.034, .016], [.022, -.026], [-.006, -.036], [-.026, .010]];
 const FILTERS = [[.25, .65, .10], [.36, .60, .04], [.68, .30, .02], [.14, .78, .08]];
 
-function resolve(edit) {
-  const L = edit.look, f = simOf(edit), fuji = edit.cam === 'x100v';
+/* White balance as logs of the gains for red, green and blue. */
+function balance(cam, { wx, wy, temp }) {
+  const [r, g, b] = cam === 'x100v' ? [wx * .018, 0, wy * .022] : [wx * .009, wy * .0075, wx * -.013];
+  return [r + temp * .0026, g, b - temp * .0036];
+}
+/* raw: the photo is sensor data, so your own changes are split off into dev (exposure, highlights, shadows) and bal. */
+function resolve(edit, raw) {
+  const L = raw ? { ...edit.look, ...edit.look.own } : edit.look, f = simOf(edit), fuji = edit.cam === 'x100v';
   const p = {
     ct: f.ct, hi: f.hi, sh: f.sh, key: f.key, black: f.black, white: f.white, chan: f.chan,
     sat: f.sat, satSh: f.satSh, satHi: f.satHi, tsh: [...f.tsh], thi: [...f.thi], mono: f.mono ? 1 : 0,
@@ -366,23 +376,23 @@ function resolve(edit) {
     const [h, s, l] = L.zones[k], a = h * Math.PI / 180, to = { sh: p.tsh, mid: p.tmi, hi: p.thi }[k];
     to[0] += Math.cos(a) * s * .0011; to[1] += Math.sin(a) * s * .0011; p.zone[['sh', 'mid', 'hi'].indexOf(k)] = l * .0015;
   }
-  let r = 0, g = 0, b = 0;                                    // white balance gains, log scale
   if (fuji) {
     p.hi += L.hi * .2 - L.dr * .3; p.sh += L.sh * .2 - L.dr * .06;
     p.sat *= 1 + L.color * .06; p.cce = L.cce / 2; p.ccfx = L.ccfx / 2;
     p.tsh[0] += L.mg * .0016; p.thi[0] += L.mg * .0012; p.tsh[1] += L.wc * .0022; p.thi[1] += L.wc * .0018;
-    r = L.wx * .018; b = L.wy * .022;
     p.grain = [0, .045, .085][L.grain]; p.cells = [2600, 1700][L.gsize];
   } else {
     p.sat *= 1 + L.sat * .055; p.rot = L.hue * 1.6; p.key += (L.key || 0) * .08; p.ct += L.con * .055;
     p.hi += (L.hi || 0) * .18; p.sh += (L.sh || 0) * .18 - L.sc * .16; p.vig += (L.shade || 0) * .05;   // the G7 X has no such dials
     if (f.mono) { const t = TONES[L.tone]; p.tsh[0] += t[0]; p.tsh[1] += t[1]; p.thi[0] += t[0] * .5; p.thi[1] += t[1] * .5; }
-    r = L.wx * .009; b = L.wx * -.013; g = L.wy * .0075;
     p.grain = [0, .04, .07, .11][L.grain]; p.cells = [2600, 1900, 1350][L.gsize || 0];
   }
   if (f.grain && !L.grain) { p.grain = f.grain * .1; }
-  r += L.temp * .0026; b -= L.temp * .0036;
-  const wb = [r, g, b].map(Math.exp), y = wb[0] * .2126 + wb[1] * .7152 + wb[2] * .0722;
+  if (raw) {
+    const you = Object.fromEntries(DEEP.map(k => [k, (edit.look[k] - L[k]) * p.strength]));
+    p.dev = [you.ev, you.thi / 100, you.tsh / 100]; p.bal = balance(edit.cam, you);
+  }
+  const wb = balance(edit.cam, L).map(Math.exp), y = wb[0] * .2126 + wb[1] * .7152 + wb[2] * .0722;
   p.wb = wb.map(v => v / y);                                  // keep brightness steady while colour moves
   p.hi = clamp(p.hi, -2.6, .97); p.sh = clamp(p.sh, -2.6, .97);
   return p;

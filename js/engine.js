@@ -13,28 +13,55 @@ vec3 enc(vec3 c){ c=max(c,0.); return mix(12.92*c, 1.055*pow(c,vec3(1./2.4))-.05
 vec3 dec(vec3 c){ c=max(c,0.); return mix(c/12.92, pow((c+.055)/1.055,vec3(2.4)), step(.04045,c)); }
 `;
 
+/* A RAW photo is kept as the sensor's own colours, and developed here, for each pixel. Your exposure, white balance,
+   highlights and shadows are applied to that light first, where they work as they would have in the camera, and only
+   then does the tone curve turn it into a picture (js/raw.js has the same curve). Any other photo passes straight through.
+   Each pixel calls expose() once, and then shot() for every colour it reads. */
+const SENSOR = `
+uniform int u_raw; uniform float u_clip,u_rich; uniform mat3 u_rgb,u_cam; uniform vec3 u_dev,u_bal;
+vec3 bal; float gain,top;                         /* what this pixel's light is multiplied by, and how much the curve lifts to reach white */
+const float LOW=.712661,RISE=.307163;
+vec3 light(vec3 v){ vec3 s=min(v,LOW); return pow(.102*s/(1.-s),vec3(2./3.))*exp((v-s)/RISE); }
+/* dev: exposure in stops, highlights, shadows. warm: white balance, as logs of the gains. tone: how light the area around this pixel is,
+   so that a whole sky comes down or a whole shadow comes up, and the detail in it stays. */
+void expose(vec3 dev,vec3 warm,float tone){
+  vec3 g=exp(warm); bal=u_cam*(g/dot(g,LUMA));
+  float room=max(0.,log2(u_clip)+max(dev.x,0.)), l=log2(max(light(dec(vec3(tone))).x,1e-6))+dev.x, h=clamp(dev.y,-1.4,1.4), s=clamp(dev.z,-1.4,1.4);
+  gain=exp2(dev.x+h*(h<0.?1.6+.5*room:1.)*smoothstep(-3.2,.5+room,l)+s*2.4*(1.-smoothstep(-8.,-2.2,l)));
+  float w=u_clip*exp2(max(dev.x,0.)); w*=sqrt(w); w/=w+.102; top=(1./w-1.)/(w*w*w*w);
+}
+vec3 shot(vec3 v){
+  if(u_raw==0) return v;
+  vec3 x=max(u_rgb*(bal*light(v)),0.)*gain, p=x*sqrt(x), s=p/(p+.102), q=s*s;
+  s=min(s*(1.+top*q*q),1.);
+  if(u_rich>1.){ vec3 e=enc(s); float y=dot(e,vec3(.25,.5,.25)); s=dec(clamp(y+(e-y)*u_rich,0.,1.)); }
+  return s;
+}
+`;
+
 /* Small blurred copies of the photo: one for clarity, one of everything for soft glow, and two of
    just the lights for bloom. Glow is blurred in linear light, as glass would scatter it, so a
    lamp spreads much further than a white wall. Values are stored divided by 4 for headroom.
    Picks 4 and 5 build the edge-aware bases behind Depth (a guided filter): brightness and its square,
    then, once those are blurred, the line a*y+b that smooths flat areas and leaves strong edges alone. */
-const BLUR = COMMON + `
-uniform sampler2D u_tex; uniform vec2 u_dir; uniform float u_sigma,u_eps; uniform int u_pick,u_lin; uniform vec2 u_res; out vec4 o;
+const BLUR = COMMON + SENSOR + `
+uniform sampler2D u_tex,u_form; uniform vec2 u_dir; uniform float u_sigma,u_eps; uniform int u_pick,u_lin; uniform vec2 u_res; out vec4 o;
 void main(){
   vec2 uv=gl_FragCoord.xy/u_res;
   if(u_pick==1){ o=vec4(enc(texture(u_tex,uv).rgb),1.); return; }
   if(u_pick==4){ float y=dot(enc(texture(u_tex,uv).rgb),LUMA); o=vec4(y,y*y,0.,1.); return; }
   if(u_pick==5){ vec2 m=texture(u_tex,uv).rg; float v=max(m.y-m.x*m.x,0.), a=v/(v+u_eps); o=vec4(a,m.x*(1.-a),0.,1.); return; }
-  if(u_pick==2){ o=vec4(enc(texture(u_tex,uv).rgb*.25),1.); return; }
+  if(u_raw==1&&(u_pick==2||u_pick==3)){ vec2 n=texture(u_form,uv).rg; expose(u_dev,u_bal,n.x*dot(enc(texture(u_tex,uv).rgb),LUMA)+n.y); }
+  if(u_pick==2){ o=vec4(enc(shot(texture(u_tex,uv).rgb)*.25),1.); return; }
   if(u_pick==3){                                  /* clipped whites were brighter than white: give some back */
-    vec3 c=texture(u_tex,uv).rgb; float y=dot(c,LUMA);
+    vec3 c=shot(texture(u_tex,uv).rgb); float y=dot(c,LUMA);
     o=vec4(enc(c*smoothstep(.35,.8,y)*(1.+2.5*smoothstep(.75,1.,y))*.25),1.); return; }
   vec3 s=vec3(0.); float w=0.; int r=int(ceil(u_sigma*2.5));
   for(int i=-r;i<=r;i++){ float k=exp(-.5*float(i*i)/(u_sigma*u_sigma)); vec3 c=texture(u_tex,uv+u_dir*float(i)).rgb; s+=k*(u_lin==1?dec(c):c); w+=k; }
   o=vec4(u_lin==1?enc(s/w):s/w,1.);
 }`;
 
-const GRADE = COMMON + `
+const GRADE = COMMON + SENSOR + `
 uniform sampler2D u_src,u_soft,u_mist,u_near,u_far,u_form,u_mass;
 uniform mat3 u_m; uniform vec2 u_off,u_size,u_step; uniform float u_flipH,u_split,u_dims;
 uniform int u_mode;
@@ -117,11 +144,12 @@ void adjust(inout vec3 c,inout vec3 b,float fine,vec4 A,vec4 B,vec4 C){
 }
 /* Depth: model the forms in a photo, with very little halo. The large base says how light an area is, the small one how
    light each shape in it is. What stands out from its surroundings gets lighter, warmer and richer; what falls
-   back gets darker and cooler. Fine detail follows, except in flat areas, where it would only be noise. */
-vec3 depth(vec3 c,vec2 near,vec2 far){
-  vec3 e=enc(c); float y=dot(e,LUMA), n=near.x*y+near.y, f=far.x*y+far.y;
-  float form=n-f, detail=y-n, room=1.-pow(abs(2.*clamp(y,0.,1.)-1.),3.);
-  float add=u_depth*room*(1.5*form/(1.+3.*abs(form))+1.1*smoothstep(.02,.3,near.x)*detail/(1.+4.*abs(detail)));
+   back gets darker and cooler. Fine detail follows, except in flat areas, where it would only be noise.
+   t: how light this pixel, its shape and its area are. edge: near 1 on edges, 0 in flat areas. */
+vec3 depth(vec3 c,vec3 t,float edge){
+  vec3 e=enc(c); float y=dot(e,LUMA);
+  float form=t.y-t.z, detail=t.x-t.y, room=1.-pow(abs(2.*clamp(y,0.,1.)-1.),3.);
+  float add=u_depth*room*(1.5*form/(1.+3.*abs(form))+1.1*smoothstep(.02,.3,edge)*detail/(1.+4.*abs(detail)));
   float z=clamp(y+add,0.,1.);
   e=mix(e*z/max(y,1e-3),e+(z-y),.3);
   vec3 lab=toLab(dec(max(e,0.))); float s=clamp(form*7.,-1.,1.)*u_depth*room;
@@ -173,6 +201,7 @@ float noise(vec2 p,uint s){
   vec2 f=fract(p); ivec2 i=ivec2(floor(p)); f=f*f*(3.-2.*f);
   return mix(mix(hash(i,s),hash(i+ivec2(1,0),s),f.x),mix(hash(i+ivec2(0,1),s),hash(i+ivec2(1,1),s),f.x),f.y)-.5;
 }
+float look(float tone){ return dot(enc(shot(dec(vec3(tone)))),LUMA); }   /* a grey, as this pixel is developed */
 void main(){
   if(u_mode==1){                                  /* LUT lattice: n*n wide, n tall */
     float n=u_dims; vec2 q=floor(gl_FragCoord.xy);
@@ -183,21 +212,21 @@ void main(){
   vec2 o=(fc-u_off)/u_size;
   vec2 uv=(u_m*vec3(o,1.)).xy, gx=u_m[0].xy/u_size.x, gy=u_m[1].xy/u_size.y;   /* exact; dFdx is undefined at the photo's edges and drew a line there */
   if(o.x<0.||o.y<0.||o.x>1.||o.y>1.){ frag=vec4(0.); return; }
-  vec3 c=textureGrad(u_src,uv,gx,gy).rgb;
+  vec3 v=textureGrad(u_src,uv,gx,gy).rgb; if(u_raw==1) expose(vec3(0.),vec3(0.),0.);
+  vec3 c=shot(v); float tone=dot(enc(v),LUMA), fine=0., shown=0.; vec4 A=vec4(0.),B=vec4(0.),C=vec4(0.);
   if(o.x<u_split){ frag=vec4(enc(c),1.); return; }
-  vec3 blur=dec(texture(u_soft,uv).rgb); float fine=0., shown=0.;
-  if(u_fine.x>0.) fine=dot(enc(c),LUMA)-dot(enc((textureLod(u_src,uv+u_fine.xy,u_fine.z).rgb+textureLod(u_src,uv-u_fine.xy,u_fine.z).rgb+textureLod(u_src,uv+u_fine.xy*vec2(1.,-1.),u_fine.z).rgb+textureLod(u_src,uv-u_fine.xy*vec2(1.,-1.),u_fine.z).rgb)*.25),LUMA);
-  if(u_masks>0){
-    vec4 A=vec4(0.),B=vec4(0.),C=vec4(0.); vec3 px=c;
-    for(int i=0;i<u_masks;i++){ float w=maskAt(i,uv,px); A+=w*u_ma[i*3]; B+=w*u_ma[i*3+1]; C+=w*u_ma[i*3+2]; if(i==u_show) shown=w; }
-    if(A!=vec4(0.)||B!=vec4(0.)||C!=vec4(0.)) adjust(c,blur,fine,A,B,clamp(C,-1.,1.));
-  }
+  for(int i=0;i<u_masks;i++){ float w=maskAt(i,uv,c); A+=w*u_ma[i*3]; B+=w*u_ma[i*3+1]; C+=w*u_ma[i*3+2]; if(i==u_show) shown=w; }
+  vec2 near=texture(u_form,uv).rg;
+  if(u_raw==1){ expose(u_dev+A.xzw,u_bal+vec3(.26*B.z+.09*B.w,-.18*B.w,-.36*B.z+.09*B.w),near.x*tone+near.y); c=shot(v); A.xzw=vec3(0.); B.zw=vec2(0.); }
+  vec3 blur=shot(dec(texture(u_soft,uv).rgb));
+  if(u_fine.x>0.) fine=dot(enc(c),LUMA)-dot(enc(shot((textureLod(u_src,uv+u_fine.xy,u_fine.z).rgb+textureLod(u_src,uv-u_fine.xy,u_fine.z).rgb+textureLod(u_src,uv+u_fine.xy*vec2(1.,-1.),u_fine.z).rgb+textureLod(u_src,uv-u_fine.xy*vec2(1.,-1.),u_fine.z).rgb)*.25)),LUMA);
+  if(A!=vec4(0.)||B!=vec4(0.)||C!=vec4(0.)) adjust(c,blur,fine,A,B,clamp(C,-1.,1.));
   vec3 orig=clamp(enc(c),0.,1.);
 
   vec3 e=orig;
   if(u_sharp!=0.){
     vec3 a=textureGrad(u_src,uv+vec2(u_step.x,0.),gx,gy).rgb+textureGrad(u_src,uv-vec2(u_step.x,0.),gx,gy).rgb+textureGrad(u_src,uv+vec2(0.,u_step.y),gx,gy).rgb+textureGrad(u_src,uv-vec2(0.,u_step.y),gx,gy).rgb;
-    vec3 d=e-enc(a*.25);
+    vec3 d=e-enc(shot(a*.25));
     e+= u_sharp>0. ? vec3(clamp(dot(d,LUMA)*u_sharp*.28,-.12,.12)) : d*u_sharp*.17;
   }
   if(u_clar!=0.){
@@ -206,7 +235,10 @@ void main(){
     else e+=d*u_clar*.055;
   }
   c=dec(clamp(e,0.,1.));
-  if(u_depth>0.) c=depth(c,texture(u_form,uv).rg,texture(u_mass,uv).rg);
+  if(u_depth>0.){
+    vec2 far=texture(u_mass,uv).rg; float y=dot(enc(c),LUMA);
+    c=depth(c,u_raw==1?vec3(look(tone),look(near.x*tone+near.y),look(far.x*tone+far.y)):vec3(y,near.x*y+near.y,far.x*y+far.y),near.x);
+  }
   if(u_glow>0.){
     vec3 m=dec(texture(u_mist,uv).rgb)*4.;
     c=mix(c,m,u_glow*.3);                          /* scatter: detail softens, light is only moved around */
@@ -231,6 +263,8 @@ void main(){
   g+=(hash(ivec2(fc),3u)-.5)/255.;                 /* dither, so skies don't band */
   frag=vec4(clamp(g,0.,1.),1.);
 }`;
+
+const inverse = ([[a, b, c], [d, e, f], [g, h, i]]) => { const A = e * i - f * h, B = f * g - d * i, C = d * h - e * g, k = 1 / (a * A + b * B + c * C); return [[A, c * h - b * i, b * f - c * e], [B, a * i - c * g, c * d - a * f], [C, b * g - a * h, a * e - b * d]].map(r => r.map(v => v * k)); };
 
 class Engine {
   constructor(canvas) {
@@ -277,30 +311,53 @@ class Engine {
     if (tex) gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
     gl.viewport(0, 0, w, h);
   }
-  setImage(bitmap) {
-    const gl = this.gl, w = bitmap.width, h = bitmap.height;
-    if (this.img) for (const t of ['src', 'soft', 'mist', 'near', 'far', 'form', 'mass', 'layers']) gl.deleteTexture(this.img[t]);
+  /* A bitmap, or a RAW as raw.js hands it over: sensor colours packed into 32 bits, with smaller copies. */
+  setImage(photo) {
+    const gl = this.gl, raw = photo.sizes && photo, [w, h] = raw ? raw.sizes[0] : [photo.width, photo.height];
+    if (this.img) { for (const t of ['src', 'soft', 'form', 'mass', 'layers']) gl.deleteTexture(this.img[t]); for (const set of this.img.lights.values()) Object.values(set).forEach(t => gl.deleteTexture(t)); }
     const src = gl.createTexture();
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, src);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, bitmap);
-    gl.generateMipmap(gl.TEXTURE_2D);
+    if (raw) {
+      gl.texStorage2D(gl.TEXTURE_2D, raw.sizes.length, gl.RGB9_E5, w, h);
+      const strip = 1024;                                 // rows at a time, which needs less memory
+      raw.sizes.forEach(([w, h, at], i) => { for (let y = 0; y < h; y += strip) { const n = Math.min(strip, h - y); gl.texSubImage2D(gl.TEXTURE_2D, i, 0, y, w, n, gl.RGB, gl.UNSIGNED_INT_5_9_9_9_REV, raw.data.subarray(at + y * w, at + (y + n) * w)); } });
+    } else {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, photo);
+      gl.generateMipmap(gl.TEXTURE_2D);
+    }
     this.sampling(gl.LINEAR_MIPMAP_LINEAR);
-    // Sizes are fractions of the photo, so preview and export glow by the same amount.
-    const blur = (edge, pick, sigma) => {
-      const k = edge / Math.max(w, h);
-      return this.blurred(src, Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)), pick, sigma);
-    };
-    this.img = { src, w, h, soft: blur(512, 1, 7), mist: blur(512, 2, 5), near: blur(512, 3, 5), far: blur(256, 3, 13), form: null, mass: null, layers: null, mask: Masks.size(w, h) };
+    this.img = { src, w, h, raw: raw && { clip: raw.clip, rich: raw.rich, rgb: raw.rgb.flat(), cam: inverse(raw.rgb).flat() }, soft: null, form: null, mass: null, lights: new Map(), layers: null, mask: Masks.size(w, h) };
+    this.img.soft = this.small(512, 1, 7);
   }
-  /* What Depth needs, made the first time a photo uses it. */
+  /* A blurred copy of the photo. Sizes are fractions of the photo, so preview and export glow by the same amount. */
+  small(edge, pick, sigma) { const { src, w, h } = this.img, k = edge / Math.max(w, h); return this.blurred(src, Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)), pick, sigma); }
+  /* Everything a drawing needs before it starts. Returns the edit as numbers. */
+  prepare(edit) {
+    const P = Looks.resolve(edit, !!this.img?.raw); if (!this.img) return P;
+    this.gl.activeTexture(this.gl.TEXTURE0); this.bases(edit); this.scatter(P); return P;
+  }
+  /* The light that Soft glow, Bloom and Halation spread. A RAW's depends on how it is exposed, so the last few are kept. */
+  scatter(P) {
+    const i = this.img, all = i.lights, key = i.raw ? String([P.dev, P.bal]) : ''; if (!P.glow && !P.bloom && !P.halo) return;
+    let set = all.get(key); all.delete(key);
+    if (!set) { this.sensor(this.blur, P); set = { mist: this.small(512, 2, 5), near: this.small(512, 3, 5), far: this.small(256, 3, 13) }; }
+    all.set(key, set); Object.assign(i, set);
+    if (all.size > 3) { const [old, gone] = all.entries().next().value; all.delete(old); Object.values(gone).forEach(t => this.gl.deleteTexture(t)); }
+  }
+  /* How a RAW is developed, for either program. */
+  sensor({ p, u }, P) {
+    const gl = this.gl, raw = P.dev && this.img?.raw; gl.useProgram(p); gl.uniform1i(u.u_raw, raw ? 1 : 0); gl.uniform1i(u.u_form, 7); if (!raw) return;
+    gl.uniform1f(u.u_clip, raw.clip); gl.uniform1f(u.u_rich, raw.rich); gl.uniformMatrix3fv(u.u_rgb, true, raw.rgb); gl.uniformMatrix3fv(u.u_cam, true, raw.cam); gl.uniform3fv(u.u_dev, P.dev); gl.uniform3fv(u.u_bal, P.bal);
+    gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, this.img.form); gl.activeTexture(gl.TEXTURE0);
+  }
+  /* What Depth needs, and a RAW's highlights and shadows, made the first time a photo uses it. */
   bases(edit) {
-    const i = this.img; if (!i || i.form || !edit.look.depth) return;
+    const i = this.img; if (i.form || !edit.look.depth && !i.raw) return;
     const base = (edge, sigma, eps) => {
       const gl = this.gl, k = Math.min(1, edge / Math.max(i.w, i.h)), w = Math.max(1, Math.round(i.w * k)), h = Math.max(1, Math.round(i.h * k));
       const m = this.blurred(i.src, w, h, 4, sigma), t = this.blurred(m, w, h, 5, sigma, this.halves ? eps : 1e6);
       gl.deleteTexture(m); return t;
     };
-    this.gl.activeTexture(this.gl.TEXTURE0);
     i.form = base(512, 5, .006); i.mass = base(256, 14, .03);
   }
   /* The painted part of mask i: RGBA bytes at mask size, or just a [x, y, w, h] piece of it. */
@@ -336,7 +393,7 @@ class Engine {
     gl.activeTexture(gl.TEXTURE0);
   }
   blurred(src, w, h, pick, sigma, eps = 0) {
-    const gl = this.gl, { p, u } = this.blur, fmt = pick > 3 && this.halves ? gl.RGBA16F : gl.RGBA8, a = this.texture(w, h, fmt), b = this.texture(w, h, fmt);
+    const gl = this.gl, { p, u } = this.blur, fmt = (pick > 3 || pick === 1 && this.img.raw) && this.halves ? gl.RGBA16F : gl.RGBA8, a = this.texture(w, h, fmt), b = this.texture(w, h, fmt);
     gl.useProgram(p); gl.uniform1i(u.u_tex, 0); gl.uniform2f(u.u_res, w, h); gl.uniform1f(u.u_sigma, sigma); gl.uniform1i(u.u_lin, pick > 1 && pick < 4 ? 1 : 0); gl.uniform1f(u.u_eps, eps);
     const pass = (from, to, mode, dx, dy) => {
       this.target(to, w, h); gl.bindTexture(gl.TEXTURE_2D, from);
@@ -367,9 +424,9 @@ class Engine {
     return [x[0] - o[0], x[1] - o[1], 0, y[0] - o[0], y[1] - o[1], 0, o[0], o[1], 1];
   }
 
-  uniforms(edit, whole) {
-    const gl = this.gl, { p, u } = this.grade, P = Looks.resolve(edit);
-    gl.useProgram(p);
+  uniforms(edit, whole, P) {
+    const gl = this.gl, { u } = this.grade;
+    this.sensor(this.grade, P);
     ['src', 'soft', 'mist', 'near', 'far'].forEach((k, i) => {
       gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, this.img && this.img[k]); gl.uniform1i(u['u_' + k], i);
     });
@@ -400,21 +457,19 @@ class Engine {
   }
   /* Draw to the visible canvas. off/size place the photo, in device pixels from the top left. */
   draw(edit, { off, size, split = -1, whole = false, show = -1 }) {
-    this.bases(edit);
-    const gl = this.gl, { width, height } = this.canvas;
+    const P = this.prepare(edit), gl = this.gl, { width, height } = this.canvas;
     this.target(null, width, height);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
     if (!this.img) return;
-    const u = this.uniforms(edit, whole);
+    const u = this.uniforms(edit, whole, P);
     this.place(u, edit, whole, off, size, height, split); gl.uniform1i(u.u_show, show);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
   /* Render a w×h window of the finished photo, scaled to `size`, and read it back. */
   read(edit, size, x = 0, y = 0, w = size[0], h = size[1], split = -1) {
-    this.bases(edit);
-    const gl = this.gl, key = w + 'x' + h;
+    const P = this.prepare(edit), gl = this.gl, key = w + 'x' + h;
     if (this.targets.key !== key) { if (this.targets.tex) gl.deleteTexture(this.targets.tex); this.targets = { key, tex: this.texture(w, h) }; }
-    const u = this.uniforms(edit, false);
+    const u = this.uniforms(edit, false, P);
     this.place(u, edit, false, [-x, -y], size, 0, split);
     this.target(this.targets.tex, w, h);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -434,9 +489,9 @@ class Engine {
   /* The colour part of the look as an n³ lattice, red fastest, for a .cube file. */
   lut(edit, n = 33) {
     const gl = this.gl, f = this.floats, tex = this.texture(n * n, n, f ? gl.RGBA32F : gl.RGBA8, gl.NEAREST);
-    const u = this.uniforms(edit, false);
+    const P = Looks.resolve(edit), u = this.uniforms(edit, false, P);
     gl.uniform1i(u.u_mode, 1); gl.uniform1f(u.u_dims, n);
-    const t = Float32Array.from(Looks.resolve(edit).tune); t[11] = 0; gl.uniform4fv(u.u_tune, t);   // dehaze depends on the photo
+    const t = Float32Array.from(P.tune); t[11] = 0; gl.uniform4fv(u.u_tune, t);   // dehaze depends on the photo
     this.target(tex, n * n, n); gl.drawArrays(gl.TRIANGLES, 0, 3);
     const px = f ? new Float32Array(n ** 3 * 4) : new Uint8Array(n ** 3 * 4);
     gl.readPixels(0, 0, n * n, n, gl.RGBA, f ? gl.FLOAT : gl.UNSIGNED_BYTE, px);

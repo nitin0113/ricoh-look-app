@@ -81,6 +81,10 @@ async function decode(file) {
 }
 /* No larger than this device can handle. */
 async function fitted(bmp) {
+  if (bmp.sizes) {                                        // a RAW already carries smaller copies of itself
+    const big = ([w, h]) => w * h > (coarse.matches ? 36e6 : 64e6) || Math.max(w, h) > engine.maxTex;
+    return { ...bmp, sizes: bmp.sizes.slice(Math.max(0, bmp.sizes.findIndex(s => !big(s)))) };
+  }
   const { width: w, height: h } = bmp, area = coarse.matches ? 25e6 : 64e6;
   const k = Math.min(1, engine.maxTex / Math.max(w, h), Math.sqrt(area / (w * h)));
   if (k === 1) return bmp;
@@ -94,7 +98,7 @@ const developed = [];
 async function pixels(p, draft) {
   if (!Raw.is(p.file)) return decode(p.file);
   const had = developed.find(d => d.p === p); if (had) return had.image;
-  const r = await Raw.open(p.file, { phone: coarse.matches, draft }); p.raw = r;
+  const r = await Raw.open(p.file, { phone: coarse.matches, draft }); p.raw = { meta: r.meta, from: r.from };
   const image = await fitted(r.image);
   if (!coarse.matches && r.from !== 'preview') { developed.unshift({ p, image }); developed.length = Math.min(3, developed.length); }
   return image;
