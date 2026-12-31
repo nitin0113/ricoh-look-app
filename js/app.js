@@ -216,14 +216,15 @@ function paint() {
   if (!live() || !canvas.width) return;
   const e = cur.edit, whole = cropping(), dpr = devicePixelRatio || 1, [pw, ph] = engine.outSize(e.crop, whole);
   const f = whole ? { l: 0, r: 0, t: 0, b: 0, cap: '' } : frameOf(e, pw, ph), W = pw + f.l + f.r, H = ph + f.t + f.b;
-  const phone = narrow.matches, foot = phone && tab === 'masks' && picked() ? 46 * dpr : 0;   // room for the mask buttons
+  const phone = narrow.matches, foot = phone && tab === 'masks' && picked() ? 54 * dpr : 0;   // room for the mask buttons
   const side = (phone ? (whole ? 20 : 0) : 30) * dpr, end = (phone ? (whole ? 14 : 4) : 22) * dpr, fit = Math.min((canvas.width - side * 2) / W, (canvas.height - foot - end * 2) / H);
   const z = whole || !view.z ? fit : view.z, free = !whole && view.z;
   const place = (len, room, c, pad) => {                  // keep the photo in view when panning
     if (!free || len <= room) return (room - len) / 2;
     return clamp(room / 2 - c * len, room - len - pad, pad);
   };
-  const x = Math.round(place(W * z, canvas.width, view.x, side)), y = Math.round(place(H * z, canvas.height - (free ? 0 : foot), view.y, end));
+  const x = Math.round(place(W * z, canvas.width, view.x, side)), mid = place(H * z, canvas.height, view.y, end);
+  const y = Math.round(free ? mid : Math.min(mid, canvas.height - foot - end - H * z));   // moves up only if the buttons would cover it
   if (free) { view.x = (canvas.width / 2 - x) / (W * z); view.y = (canvas.height / 2 - y) / (H * z); }
   const px = Math.round(x + f.l * z), py = Math.round(y + f.t * z);   // whole pixels, so no backing shows at the edges
   geo = { x, y, z, W, H, fit, px, py, pw: Math.round(x + (f.l + pw) * z) - px, ph: Math.round(y + (f.t + ph) * z) - py, dpr };
