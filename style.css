@@ -289,7 +289,7 @@ body.wall #looks{position:fixed;inset:0;z-index:4;background:var(--bg);padding:e
 body.wall .subs{height:60px;padding:0 16px 0 56px}
 body.wall .pick{justify-content:safe center}
 body.wall #strength{display:none}
-body.wall #list{display:block;overflow:hidden auto;padding:4px max(16px,calc(50vw - 860px)) calc(32px + env(safe-area-inset-bottom))}
+body.wall #list{display:block;flex:1;min-height:0;overflow:hidden auto;padding:4px max(16px,calc(50vw - 860px)) calc(32px + env(safe-area-inset-bottom))}
 body.wall #list h2{display:block;font-size:15px;font-weight:600;color:var(--ink);margin:36px 0 14px}
 body.wall #list h2:first-child{margin-top:8px}
 body.wall .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(43%,240px),1fr));gap:24px 14px;border:0;padding:0}
