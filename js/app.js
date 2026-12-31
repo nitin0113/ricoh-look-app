@@ -68,35 +68,72 @@ async function decode(file) {
     try { img.src = url; await img.decode(); bmp = await createImageBitmap(img); }
     finally { URL.revokeObjectURL(url); }
   }
+  return fitted(bmp);
+}
+/* No larger than this device can handle. */
+async function fitted(bmp) {
   const { width: w, height: h } = bmp, area = coarse.matches ? 25e6 : 64e6;
   const k = Math.min(1, engine.maxTex / Math.max(w, h), Math.sqrt(area / (w * h)));
   if (k === 1) return bmp;
   const small = await createImageBitmap(bmp, { resizeWidth: Math.round(w * k), resizeHeight: Math.round(h * k), resizeQuality: 'high' });
-  bmp.close();
+  bmp.close?.();
   return small;
 }
+/* Any photo's pixels. A RAW takes a few seconds, so draft() gets a half-size version of it first.
+   Computers keep the last few, to switch between them at once. */
+const developed = [];
+async function pixels(p, draft) {
+  if (!Raw.is(p.file)) return decode(p.file);
+  const had = developed.find(d => d.p === p); if (had) return had.image;
+  const r = await Raw.open(p.file, { phone: coarse.matches, draft }); p.raw = r;
+  const image = await fitted(r.image);
+  if (!coarse.matches && r.from !== 'preview') { developed.unshift({ p, image }); developed.length = Math.min(3, developed.length); }
+  return image;
+}
+/* Puts a photo's pixels on screen. A finished RAW replaces its draft without anything moving. */
+function put(p, image, draft) {
+  const old = engine.img?.photo === p && engine.img;
+  engine.setImage(image); Object.assign(engine.img, { photo: p, draft }); image.close?.();
+  if (!old) return;
+  if (view.z) view.z *= old.w / engine.img.w;
+  if (String(old.mask) !== String(engine.img.mask)) p.found = p.finding = undefined;   // maps are stored at mask size
+}
+/* Resolves as soon as there is something to see; p.ready once it's the finished thing. */
 let loading = 0;
-async function show(p) {
-  const ticket = ++loading;
-  let bmp;
-  try { bmp = await decode(p.file); }
-  catch {
-    if (ticket !== loading) return false;
-    toast(/\.(dng|raf|cr[23]|nef|arw|rw2|orf)$/i.test(p.name) ? `${p.name} is a RAW file. Export a JPEG from it first.`
+function show(p) {
+  const ticket = ++loading, raw = Raw.is(p.file); Raw.stop();
+  if (raw) toast(`Developing ${p.name}…`, 0);
+  return new Promise(seen => { p.ready = develop(p, ticket, raw, seen); });
+}
+async function develop(p, ticket, raw, seen) {
+  let bmp, drafted = false;
+  try {
+    bmp = await pixels(p, image => { if (ticket !== loading) return; put(p, image, true); drafted = true; arrive(p); seen(true); });
+  } catch (err) {
+    const left = err.stopped || ticket !== loading; seen(left); if (left) return;
+    toast(raw ? (err.message === 'offline' ? 'Couldn’t load the RAW developer. Check your connection and try again.' : `Couldn’t read ${p.name}. It may be damaged, or from a camera too new for this app.`)
       : /\.hei[cf]$/i.test(p.name) ? `This browser can’t read HEIC. Open it in Safari, or convert ${p.name} to JPEG.`
       : `Couldn’t open ${p.name}. It may be damaged or not a photo.`, 6000);
     photos.splice(photos.indexOf(p), 1); buildStrip();
-    return false;
+    return;
   }
-  if (ticket !== loading) { bmp.close(); return true; }
-  engine.setImage(bmp); engine.img.photo = p; bmp.close();
+  if (ticket !== loading) { bmp.close?.(); return seen(true); }
+  if (drafted) { await still(); if (ticket !== loading) return; put(p, bmp, false); draw(); photoThumb(); }
+  else { put(p, bmp, false); arrive(p); }
+  if (raw && p.raw.from === 'preview') toast(`${p.name} can’t be developed here, so this is the JPEG your camera stored inside it.`, 7000);
+  seen(true);
+}
+/* Never swap the picture under a moving finger. */
+let waiting = false;
+const still = async () => { while (document.querySelector(':active') || busy && !waiting) await new Promise(r => setTimeout(r, 120)); };
+function arrive(p) {
+  if (Raw.is(p.file)) toast('', 1);
   cur = p; cam = p.edit.cam; view = { z: 0, x: .5, y: .5 }; tool = null; showMask = false;
   $('#hint').textContent = p.sample ? 'Sample photo. Open or drop your own.' : p.name;
   buildLooks(); buildPanel(); buildStrip(); afterCommit(); draw(); thumbs();
-  return true;
 }
 async function add(files) {
-  files = [...files].filter(f => f.type.startsWith('image/') || /\.(hei[cf]|dng|raf|cr[23]|nef|arw|rw2|orf|jpe?g|png|webp)$/i.test(f.name));
+  files = [...files].filter(f => f.type.startsWith('image/') || Raw.is(f) || /\.(hei[cf]|jpe?g|png|webp|avif|tiff?)$/i.test(f.name));
   if (!files.length) return toast('No photos in there.');
   const base = cur ? cur.edit : newEdit(RECIPES[0]);
   const fresh = files.map(file => {
@@ -109,7 +146,7 @@ async function add(files) {
   for (const p of fresh) if (photos.includes(p)) smallThumb(p);
 }
 async function smallThumb(p) {
-  try { const b = await createImageBitmap(p.file, { resizeWidth: 320, resizeQuality: 'high' }); if (!p.graded) cover(p.thumb, b, b.width, b.height); b.close(); } catch { /* shown when opened */ }
+  try { const b = Raw.is(p.file) ? await Raw.preview(p.file, 320) : await createImageBitmap(p.file, { resizeWidth: 320, resizeQuality: 'high' }); if (!p.graded) cover(p.thumb, b, b.width, b.height); b.close(); } catch { /* shown when opened */ }
 }
 function cover(canvas, src, w, h) {
   const k = Math.max(canvas.width / w, canvas.height / h);
@@ -943,7 +980,7 @@ async function render(p) {
   let blob = await new Promise(r => c.toBlob(r, out.type, out.quality / 100));
   c.width = c.height = 0;
   if (!blob) throw new Error('too-large');
-  if (out.meta && out.type === 'image/jpeg') blob = await Exif.attach(blob, await Exif.read(p.file));
+  if (out.meta && out.type === 'image/jpeg') blob = await Exif.attach(blob, Raw.is(p.file) ? Raw.exif(p.raw?.meta) : await Exif.read(p.file));
   const r = recipeOf(e), tag = slug(r ? r.name : simOf(e).name);
   return { blob, name: `${p.name.replace(/\.[^.]+$/, '')}-${tag}.${EXT[blob.type] || 'png'}`, w: w + f.l + f.r, h: h + f.t + f.b };
 }
@@ -955,8 +992,8 @@ async function exportPhotos(list) {
     for (const p of list) {
       toast(list.length > 1 ? `Exporting ${done + 1} of ${list.length}…` : 'Exporting…', 0);
       await new Promise(r => setTimeout(r, 30));
-      if (p !== cur || engine.img.photo !== p) { const b = await decode(p.file); engine.setImage(b); b.close(); engine.img.photo = p; }
-      const home = cur; cur = p;                          // masks are read from the photo being exported
+      if (p !== home || engine.img.photo !== p) put(p, await pixels(p), false); else if (engine.img.draft) { waiting = true; await p.ready; waiting = false; }
+      cur = p;                                            // masks are read from the photo being exported
       try { for (const m of p.edit.masks) if (Masks.TYPES[m.type].code === 5) await locate(p, m.type); syncMasks(); } finally { cur = home; }
       const { blob, name, w, h } = await render(p);
       await save(blob, name); done++;
@@ -967,7 +1004,7 @@ async function exportPhotos(list) {
     console.error(err);
     toast(!err.code && /too-large|canvas/.test(err.message) ? 'That size is too big for this browser. Pick a smaller size and try again.'
       : err.code ? saveError(err) : 'Export failed. Try a smaller size.', 6000);
-  } finally { busy = false; if (list.length > 1) await show(home); else draw(); }
+  } finally { busy = waiting = false; if (list.length > 1) await show(home); else draw(); }
 }
 async function exportLut() {
   const e = cur.edit, r = recipeOf(e), name = r ? r.name : simOf(e).name, n = 33;
@@ -1004,7 +1041,7 @@ function openExport() {
 
 /* ---------- Start ---------- */
 function wire() {
-  const files = $('#files');
+  const files = $('#files'); files.accept = ['image/*', ...Raw.KINDS.map(k => '.' + k)].join();
   $('#open').onclick = () => files.click();
   files.onchange = () => { add(files.files); files.value = ''; };
   $('#undo').onclick = () => step('past', 'future'); $('#redo').onclick = () => step('future', 'past');
