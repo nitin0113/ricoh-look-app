@@ -1053,7 +1053,7 @@ function gestures() {
 const out = { type: 'image/jpeg', quality: 92, size: 0, meta: true };
 let downloads = null;                                     // set when running as a claude.ai page
 const EXT = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
-const slug = name => name.normalize('NFD').replace(/\p{M}/gu, '').replace(/[^\w]+/g, '-').replace(/^-|-$/g, '').toLowerCase();
+const slug = name => name.normalize('NFD').replace(/[\p{M}’']/gu, '').replace(/[^\w]+/g, '-').replace(/^-|-$/g, '').toLowerCase();
 const saveError = err => ({
   declined: 'Not saved.', too_large: 'That file is too big to save here. Pick a smaller size and try again.',
   rate_limited: 'Another download is waiting for your answer. Finish it, then try again.',
